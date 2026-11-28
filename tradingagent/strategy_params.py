@@ -1,0 +1,115 @@
+"""Instelbare parameters van de Chart Agent.
+
+De Review Agent mag ALLEEN deze parameters aanpassen, altijd binnen vaste grenzen
+(BOUNDS), in kleine stapjes, en elke wijziging wordt met reden gelogd.
+"""
+from __future__ import annotations
+
+import json
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+
+from .config import TIMEFRAMES
+
+DEFAULT_TF_WEIGHTS = {
+    "1m": 0.06, "5m": 0.08, "15m": 0.11, "30m": 0.12,
+    "1h": 0.18, "4h": 0.20, "1d": 0.15, "1w": 0.10,
+}
+
+# (min, max) per scalaire parameter
+BOUNDS: dict[str, tuple[float, float]] = {
+    "entry_threshold": (0.20, 0.70),
+    "fallback_threshold": (0.10, 0.50),
+    "min_agreement": (0.45, 0.85),
+    "w_trend": (0.10, 0.70),
+    "w_momentum": (0.10, 0.70),
+    "w_meanrev": (0.00, 0.50),
+    "sl_atr_mult": (1.0, 4.0),
+    "reward_risk": (1.2, 4.0),
+    "breakeven_at_r": (0.6, 3.0),
+    "max_entry_atr_pct_5m": (0.15, 1.5),
+    "min_adx_1h": (0.0, 30.0),
+    "overextended_rsi": (65.0, 85.0),
+}
+TF_WEIGHT_BOUNDS = (0.02, 0.40)
+
+
+def _bounded_normalize(weights: dict[str, float], lo: float, hi: float) -> dict[str, float]:
+    """Normaliseert gewichten naar som 1 met elk gewicht binnen [lo, hi].
+
+    Eerst schalen naar som 1, daarna een verschuiving t zoeken (bisectie) zodat
+    sum(clip(w + t, lo, hi)) == 1. Vereist n*lo <= 1 <= n*hi.
+    """
+    keys = list(weights)
+    total = sum(max(0.0, float(v)) for v in weights.values())
+    w = [max(0.0, float(weights[k])) / total if total > 0 else 1 / len(keys) for k in keys]
+
+    def mass(t: float) -> float:
+        return sum(min(hi, max(lo, x + t)) for x in w)
+
+    a, b = -1.0, 1.0
+    for _ in range(60):
+        mid = (a + b) / 2
+        if mass(mid) < 1.0:
+            a = mid
+        else:
+            b = mid
+    return {k: round(min(hi, max(lo, x + b)), 4) for k, x in zip(keys, w)}
+
+
+@dataclass
+class StrategyParams:
+    tf_weights: dict[str, float] = field(default_factory=lambda: dict(DEFAULT_TF_WEIGHTS))
+    entry_threshold: float = 0.35       # |confluence| nodig voor een normale trade
+    fallback_threshold: float = 0.20    # gebruikt als de dag-minimum nog niet gehaald is
+    min_agreement: float = 0.55         # gewogen fractie timeframes die de richting delen
+    w_trend: float = 0.45               # gewicht trend-component per timeframe
+    w_momentum: float = 0.35            # gewicht momentum-component
+    w_meanrev: float = 0.20             # gewicht mean-reversion (RSI/Bollinger extremen)
+    require_htf_alignment: bool = True  # niet tegen de 4h+1d trend in traden
+    sl_atr_mult: float = 1.8            # SL afstand = mult * ATR(15m), minstens voorbij swing
+    reward_risk: float = 2.0            # TP = entry +/- reward_risk * risico
+    breakeven_at_r: float = 1.2         # SL naar break-even bij +X R
+    max_entry_atr_pct_5m: float = 0.60  # niet instappen als ATR(5m) in % hoger is (chaos)
+    min_adx_1h: float = 12.0            # minimale trendsterkte op 1h
+    overextended_rsi: float = 75.0      # RSI(15m/1h) voorbij dit niveau in trade-richting = te laat
+    version: int = 1
+
+    # ------------------------------------------------------------------ io
+    @classmethod
+    def load(cls, path: Path) -> "StrategyParams":
+        if path.exists():
+            data = json.loads(path.read_text())
+            p = cls(**{k: v for k, v in data.items() if k in cls.__dataclass_fields__})
+            for tf in TIMEFRAMES:
+                p.tf_weights.setdefault(tf, DEFAULT_TF_WEIGHTS[tf])
+            return p.clamp()
+        p = cls()
+        p.save(path)
+        return p
+
+    def save(self, path: Path) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(asdict(self), indent=2))
+        tmp.replace(path)
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+    # ------------------------------------------------------------ helpers
+    def clamp(self) -> "StrategyParams":
+        for name, (lo, hi) in BOUNDS.items():
+            setattr(self, name, float(min(hi, max(lo, getattr(self, name)))))
+        if self.fallback_threshold > self.entry_threshold:
+            self.fallback_threshold = self.entry_threshold
+        self.tf_weights = _bounded_normalize(self.tf_weights, *TF_WEIGHT_BOUNDS)
+        return self
+
+    def adjust(self, name: str, delta: float) -> tuple[float, float]:
+        """Verschuift een parameter met delta binnen de grenzen. Geeft (oud, nieuw)."""
+        old = getattr(self, name)
+        lo, hi = BOUNDS[name]
+        new = float(min(hi, max(lo, old + delta)))
+        setattr(self, name, round(new, 4))
+        return old, getattr(self, name)

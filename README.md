@@ -1,0 +1,128 @@
+# TradingAgent – BTC futures multi-agent systeem
+
+Drie samenwerkende agents die de BTC perpetual futures markt analyseren, traden en van hun fouten leren.
+
+```
+                ┌────────────────────────┐
+  1m 5m 15m 30m │  1. CHART AGENT        │  signaal: richting, entry, SL, TP,
+  1h 4h 1D 1W ─▶│  multi-timeframe       │──────────────────────────────┐
+                │  analyse + beslissing  │                              ▼
+                └──────────▲─────────────┘               ┌────────────────────────┐
+                           │ stuurt parameters bij       │  2. EXECUTION AGENT    │
+                           │ (begrensd, gelogd)          │  eigen risicoregels,   │──▶ exchange
+                ┌──────────┴─────────────┐   gesloten    │  positiegrootte, SL/TP │    (paper/testnet/live)
+                │  3. REVIEW AGENT       │◀──────trades──│  kill switch           │
+                │  trade vs live grafiek │               └────────────────────────┘
+                │  diagnose bij verlies  │
+                └────────────────────────┘
+```
+
+| Agent | Bestand | Taak |
+|---|---|---|
+| Chart Agent | `tradingagent/agents/chart_agent.py` | Leest elke minuut de 8 timeframes, scoort per timeframe trend / momentum / mean-reversion, combineert dat met leerbare gewichten tot één *confluence*-score en beslist zelf of er een trade is. Plaatst de SL achter de swing (ATR-gebaseerd) en de TP op een vaste R:R. Voert zelf niets uit. |
+| Execution Agent | `tradingagent/agents/execution_agent.py` + `brokers.py` | Heeft het laatste woord, met zijn **eigen** parameters (`risk:` in de config): risico per trade, max leverage, dagverlieslimiet, max drawdown (kill switch), minimale R:R na fees, en grenzen voor de afstand van de SL. Berekent de positiegrootte uit de SL-afstand, opent de positie met SL- en TP-orders, zet de stop op break-even en sluit na de maximale houdtijd. |
+| Review Agent | `tradingagent/agents/review_agent.py` | Wacht na elke exit 4 uur en legt de trade dan naast de echte grafiek: MFE/MAE, wat de prijs na de exit deed en welke timeframes gelijk hadden. Bij verlies stelt hij een diagnose en stuurt hij de Chart Agent bij (zie onder). Optioneel schrijft Claude een tekstuele verliesanalyse. |
+
+## Installatie
+
+```bash
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+cp config.example.yaml config.yaml
+```
+
+## Gebruik
+
+```bash
+python -m tradingagent analyze                 # eenmalige analyse van alle 8 timeframes
+python -m tradingagent backtest --days 30      # historische test met exact dezelfde agents
+python -m tradingagent run --logfile bot.log   # continu draaien (standaard: paper trading)
+python -m tradingagent report                  # resultaten, reviews en parameterwijzigingen
+python -m tradingagent reset-killswitch        # na max drawdown handmatig weer vrijgeven
+```
+
+Voorbeeld van `analyze`:
+
+```
+  TF   score  trend    mom   mrev    RSI    ADX   ATR%
+  1m  +0.001  +0.33  -0.42  +0.00   48.3   15.0  0.031
+  ...
+  1d  -0.576  -1.00  -0.48  +0.23   26.6   50.0  5.052
+  1w  -0.456  -0.33  -0.73  +0.00   35.4   24.5 11.489
+Confluence -0.347  agreement 0.75  -> NONE
+Redenen: confluence -0.347 onder drempel 0.35
+```
+
+### Van paper naar echt geld: stap voor stap
+
+1. **`mode: paper`**: gesimuleerde orders op live koersen. Geen API-sleutels nodig. Laat dit minstens een paar weken draaien.
+2. **`mode: testnet`**: echte orders op de demo-omgeving van de exchange. Maak daar API-sleutels aan en zet ze als omgevingsvariabelen:
+   ```bash
+   export EXCHANGE_API_KEY=...
+   export EXCHANGE_API_SECRET=...
+   export EXCHANGE_API_PASSWORD=...   # alleen OKX/Bitget (passphrase)
+   ```
+   Zet het account in **one-way (net) positiemodus**. Geef de sleutel alleen trade-rechten, **nooit opnamerechten**.
+3. **`mode: live`**: echt geld. De bot start pas met `run --i-understand-live-risk`.
+
+Elke exchange die ccxt ondersteunt en BTC perpetuals heeft, werkt (`okx`, `binanceusdm`, `bybit`, `bitget`, …). Controleer wel of je exchange futures aanbiedt in jouw land. De standaard is OKX.
+
+## Het dagquotum (minimaal 1, maximaal 3 trades)
+
+- Maximaal 3 entries per UTC-dag, minimaal 60 minuten tussen entries en nooit twee posities tegelijk.
+- Tot 18:00 UTC handelt de Chart Agent alleen bij een sterk signaal (`entry_threshold`).
+- Is er om **18:00 UTC** nog geen trade, dan zakt de drempel naar `fallback_threshold` en vervallen het agreement- en ADX-filter. De positie is dan **half zo groot**.
+- Vanaf **21:00 UTC** ("last call") is de richting van de confluence genoeg. De bot handelt dan nog steeds **nooit tegen de 4h/1D-trend in** en stapt niet in bij extreme volatiliteit.
+- De Execution Agent kan ook een verplichte trade weigeren, bijvoorbeeld als de dagverlieslimiet bereikt is. Het minimum is dus een doel en geen harde garantie. Dat is bewust zo: de bot neemt geen onverantwoorde trade alleen om een quotum te halen.
+
+## Hoe de Review Agent bijstuurt
+
+Na een verlies (≤ −0,3R) zoekt de Review Agent naar deze patronen:
+
+| Diagnose | Wat zag hij op de grafiek | Bijsturing van de Chart Agent |
+|---|---|---|
+| `stop_te_krap` | SL geraakt, daarna haalde de prijs alsnog het TP-niveau | `sl_atr_mult` +0,15 |
+| `verkeerde_richting` | prijs bleef na de stop sterk tegen de trade in lopen | `min_agreement` +0,01 |
+| `lage_overtuiging` | entry net boven de drempel, of een dagminimum-trade | `entry_threshold` / `fallback_threshold` omhoog |
+| `tegen_htf_trend` | trade tegen de 4h/1D-trend | HTF-filter aan, `w_trend` omhoog |
+| `te_volatiel` | instap bij hoge ATR(5m) | `max_entry_atr_pct_5m` omlaag |
+| `te_laat_ingestapt` | RSI(15m/1h) al ver in de trade-richting | `overextended_rsi` omlaag, `w_meanrev` omhoog |
+| `slechte_timing` | binnen 15 min bijna −1R | `w_momentum` omhoog |
+| `zijwaartse_markt` | zwakke trend (lage ADX) | `min_adx_1h` omhoog |
+| `winst_weggegeven` | stond ≥0,8R in de plus en eindigde toch in verlies | break-even eerder (`breakeven_at_r` omlaag) |
+
+Bij winst of break-even past hij ook dingen aan: `tp_te_dichtbij`, `breakeven_te_vroeg`, en de drempel zakt weer terug.
+Daarnaast past hij na **elke** trade de **timeframe-gewichten** aan. Timeframes die de echte beweging goed voorspelden krijgen meer gewicht, timeframes die ernaast zaten minder.
+
+Veiligheidsregels voor het bijsturen:
+- Alleen parameters van de Chart Agent. De risicoparameters van de Execution Agent blijven altijd van jou.
+- Alles blijft binnen vaste grenzen (`BOUNDS` in `strategy_params.py`) en verandert in kleine stappen.
+- Elke review trekt de parameters die niet aangepast werden 5% terug richting de standaardwaarde. Zo stapelen oude lessen zich niet eindeloos op.
+- Elke wijziging komt met reden in de tabel `param_changes` (zie `report`). De huidige stand staat in `data/strategy_params.json`. Gooi dat bestand weg om terug te gaan naar de standaardwaarden.
+
+### Optioneel: Claude-analyse van verliezen
+
+Zet `llm.enabled: true` en `ANTHROPIC_API_KEY`. Bij elk verlies krijgt Claude (`claude-opus-5-5`) de trade, de multi-timeframe snapshot, de metingen en 15m-candles. Hij schrijft in het Nederlands een samenvatting, oorzaken, lessen en voorgestelde aanpassingen. Dit is **alleen advies**: het komt in de review te staan, maar Claude verandert zelf geen parameters. Server-side refusal fallback staat aan (`fallbacks: "default"`).
+
+## Backtest (eerste resultaten)
+
+30 dagen OKX-data (29 okt – 28 nov 2026, BTC overwegend dalend), beslismoment elke 5 minuten, $10.000 start, 1% risico:
+
+| | Trades | Per dag | Winrate | Profit factor | Resultaat | Max DD |
+|---|---|---|---|---|---|---|
+| Zonder bijsturen | 70 | 2,3 | 36% | 1,17 | +4,6% | 10,6% |
+| Met Review Agent | 62 | 2,0 | 34% | 1,05 | +1,2% | 7,8% |
+
+Elke dag had 1 tot 3 trades. **Let op:** 30 dagen is statistisch veel te weinig om iets te concluderen. Het bijsturen leverde in deze periode minder rendement en minder drawdown op. Draai zelf langere backtests (`--days 90` of meer) en paper-trade minstens een paar weken voordat je echt geld inzet.
+
+## Tests
+
+```bash
+pytest -q
+```
+
+De tests draaien zonder netwerk, op synthetische data. Ze dekken de positiegrootte en het risico, de leverage-cap, geweigerde signalen, de dagverlieslimiet en kill switch, de SL/TP/break-even-simulatie (long en short), de diagnoses van de Review Agent, de parametergrenzen, en het dagquotum met cooldown.
+
+## Belangrijk
+
+Dit is software, geen financieel advies. Futures met leverage kunnen snel tot grote verliezen leiden, ook met een stop-loss (gaps, slippage, storingen bij de exchange). Elke strategie die met verplichte trades werkt, neemt per definitie ook zwakkere trades. Zet alleen geld in dat je kunt missen.

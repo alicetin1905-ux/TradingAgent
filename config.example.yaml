@@ -1,0 +1,37 @@
+# Kopieer naar config.yaml en pas aan. API-sleutels NOOIT hier, alleen als omgevingsvariabelen.
+
+exchange:
+  id: okx                  # ccxt-id: okx, binanceusdm, bybit, bitget, ...
+  symbol: BTC/USDT:USDT    # BTC perpetual future (USDT-margined)
+  mode: paper              # paper -> testnet -> live  (in deze volgorde testen!)
+  candles_per_timeframe: 300
+
+schedule:
+  loop_seconds: 60
+  min_trades_per_day: 1
+  max_trades_per_day: 3
+  cooldown_minutes: 60
+  force_after_hour_utc: 18     # nog geen trade? soepelere drempel (halve positiegrootte)
+  last_call_hour_utc: 21       # laatste kans, maar nooit tegen de 4h/1D trend in
+  review_delay_minutes: 240    # Review Agent kijkt 4 uur na de exit wat de grafiek deed
+
+risk:                          # parameters van de Execution Agent (worden NIET automatisch aangepast)
+  starting_balance: 10000      # alleen paper/backtest
+  risk_per_trade_pct: 1.0
+  max_leverage: 5
+  max_daily_loss_pct: 3.0
+  max_drawdown_pct: 15.0
+  min_reward_risk: 1.2
+  max_sl_distance_pct: 3.0
+  min_sl_distance_pct: 0.15
+  taker_fee_pct: 0.05
+  slippage_pct: 0.02
+  max_hold_hours: 12
+  margin_mode: isolated
+
+llm:
+  enabled: false               # true + ANTHROPIC_API_KEY = Claude schrijft een verliesanalyse
+  model: claude-opus-5-5
+  effort: medium
+
+data_dir: data
