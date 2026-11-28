@@ -69,7 +69,7 @@ def test_position_sizing_risks_one_percent(tmp_path):
     assert ok, reason
     fee = 50_000 * 2 * cfg.risk.taker_fee_pct / 100
     loss_if_stopped = amount * (500 + fee)
-    assert loss_if_stopped == pytest.approx(100.0, rel=0.02)   # 1% van 10k
+    assert loss_if_stopped == pytest.approx(20.0, rel=0.02)   # 1% van $2000 startkapitaal
 
 
 def test_leverage_cap(tmp_path):
@@ -77,7 +77,7 @@ def test_leverage_cap(tmp_path):
     ex, *_ = mk_exec(market, tmp_path, max_leverage=1.0, risk_per_trade_pct=5.0)
     ok, reason, amount = ex.evaluate(mk_signal(sl=49_900, tp=50_600), T0)   # krappe stop -> grote size
     assert ok, reason
-    assert amount * 50_000 <= 10_000 + 1e-6
+    assert amount * 50_000 <= 2_000 + 1e-6
 
 
 @pytest.mark.parametrize("sig,expect", [
@@ -95,15 +95,30 @@ def test_rejects_bad_signals(tmp_path, sig, expect):
 def test_daily_loss_limit_and_kill_switch(tmp_path):
     market = FakeMarket([(T0 - 60_000, 50_000, 50_000, 50_000, 50_000, 1)])
     ex, st, cfg = mk_exec(market, tmp_path)
-    st.add_trade({"side": "long", "status": "closed", "entry_time": T0 - 1000, "exit_time": T0 - 500,
-                  "pnl": -400.0, "entry_price": 1, "amount": 1})
-    st.set_kv("paper_balance", 9_600.0)
+    st.set_kv("peak_equity", 2_000.0)
+    loss = {"side": "long", "status": "closed", "entry_time": T0 - 1000, "exit_time": T0 - 500,
+            "entry_price": 1, "amount": 1}
+    st.add_trade({**loss, "pnl": -100.0})            # -5% vandaag, drawdown 5%
     ok, reason, _ = ex.evaluate(mk_signal(), T0)
     assert not ok and "dagverlies" in reason
-    st.set_kv("paper_balance", 8_000.0)
-    st.set_kv("peak_equity", 10_000.0)
+    st.add_trade({**loss, "pnl": -300.0})            # equity 1600 -> drawdown 20%
     ok, reason, _ = ex.evaluate(mk_signal(), T0)
     assert not ok and "drawdown" in reason and st.get_kv("halted")
+
+
+def test_adaptive_risk_after_losing_streak(tmp_path):
+    market = FakeMarket([(T0 - 60_000, 50_000, 50_000, 50_000, 50_000, 1)])
+    ex, st, cfg = mk_exec(market, tmp_path, max_daily_loss_pct=50)
+    assert ex.risk_pct(2_000, 2_000)[0] == pytest.approx(1.0)
+    for i in range(3):
+        st.add_trade({"side": "long", "status": "closed", "entry_time": T0 - 10_000_000 + i,
+                      "exit_time": T0 - 9_000_000, "pnl": -20.0, "entry_price": 1, "amount": 1})
+    pct, why = ex.risk_pct(ex.equity(), 2_000)
+    assert pct == pytest.approx(cfg.risk.min_risk_per_trade_pct)   # 3 verliezen -> minimum risico
+    assert "verliesreeks 3" in why
+    st.add_trade({"side": "long", "status": "closed", "entry_time": T0 - 5_000_000,
+                  "exit_time": T0 - 4_000_000, "pnl": 30.0, "entry_price": 1, "amount": 1})
+    assert ex.risk_pct(2_000, 2_000)[0] == pytest.approx(1.0)   # winst -> weer vol risico
 
 
 # ----------------------------------------------------------- paper broker

@@ -20,7 +20,7 @@ Drie samenwerkende agents die de BTC perpetual futures markt analyseren, traden 
 | Agent | Bestand | Taak |
 |---|---|---|
 | Chart Agent | `tradingagent/agents/chart_agent.py` | Leest elke minuut de 8 timeframes, scoort per timeframe trend / momentum / mean-reversion, combineert dat met leerbare gewichten tot één *confluence*-score en beslist zelf of er een trade is. Plaatst de SL achter de swing (ATR-gebaseerd) en de TP op een vaste R:R. Voert zelf niets uit. |
-| Execution Agent | `tradingagent/agents/execution_agent.py` + `brokers.py` | Heeft het laatste woord, met zijn **eigen** parameters (`risk:` in de config): risico per trade, max leverage, dagverlieslimiet, max drawdown (kill switch), minimale R:R na fees, en grenzen voor de afstand van de SL. Berekent de positiegrootte uit de SL-afstand, opent de positie met SL- en TP-orders, zet de stop op break-even en sluit na de maximale houdtijd. |
+| Execution Agent | `tradingagent/agents/execution_agent.py` + `brokers.py` | Start met **$2.000** (`capital_usd`) en handelt alleen met dat bedrag plus zijn eigen winst of verlies, ook als er meer op je rekening staat. Hij bepaalt zelf hoeveel hij per trade riskeert (zie onder). Hij heeft het laatste woord, met zijn **eigen** parameters (`risk:` in de config): max leverage, dagverlieslimiet, max drawdown (kill switch), minimale R:R na fees, en grenzen voor de afstand van de SL. Berekent de positiegrootte uit de SL-afstand, opent de positie met SL- en TP-orders, zet de stop op break-even en sluit na de maximale houdtijd. |
 | Review Agent | `tradingagent/agents/review_agent.py` | Wacht na elke exit 4 uur en legt de trade dan naast de echte grafiek: MFE/MAE, wat de prijs na de exit deed en welke timeframes gelijk hadden. Bij verlies stelt hij een diagnose en stuurt hij de Chart Agent bij (zie onder). Optioneel schrijft Claude een tekstuele verliesanalyse. |
 
 ## Installatie
@@ -67,6 +67,22 @@ Redenen: confluence -0.347 onder drempel 0.35
 
 Elke exchange die ccxt ondersteunt en BTC perpetuals heeft, werkt (`okx`, `binanceusdm`, `bybit`, `bitget`, …). Controleer wel of je exchange futures aanbiedt in jouw land. De standaard is OKX.
 
+## Kapitaal en risico van de Execution Agent
+
+- **Startkapitaal $2.000.** Zijn equity is $2.000 plus de som van zijn eigen gesloten trades. Bij testnet/live gebruikt hij nooit meer dan de echte balans op de exchange. Zet dus minstens $2.000 (USDT) op je futures-rekening.
+- **Risico bepaalt hij zelf** (`adaptive_risk: true`):
+  - gaat het goed, dan riskeert hij 1% van zijn equity per trade (≈ $20 bij de start);
+  - per verlies op rij gaat het risico 20% omlaag;
+  - in drawdown gaat het verder omlaag;
+  - het risico blijft altijd tussen 0,5% en 1%;
+  - na een winnende trade gaat hij terug naar vol risico.
+- Verplichte dagminimum-trades gebruiken de helft van dat risico.
+- Hij groeit mee: maakt hij winst, dan worden zijn posities groter; verliest hij, dan kleiner.
+- Harde grenzen die hij niet zelf kan veranderen:
+  - max 5× leverage (max ≈ $10.000 positie bij $2.000);
+  - na 3% dagverlies stopt hij voor die dag;
+  - bij 15% drawdown gaat de kill switch aan.
+
 ## Het dagquotum (minimaal 1, maximaal 3 trades)
 
 - Maximaal 3 entries per UTC-dag, minimaal 60 minuten tussen entries en nooit twee posities tegelijk.
@@ -106,14 +122,14 @@ Zet `llm.enabled: true` en `ANTHROPIC_API_KEY`. Bij elk verlies krijgt Claude (`
 
 ## Backtest (eerste resultaten)
 
-30 dagen OKX-data (29 okt – 28 nov 2026, BTC overwegend dalend), beslismoment elke 5 minuten, $10.000 start, 1% risico:
+30 dagen OKX-data (29 okt – 28 nov 2026, BTC overwegend dalend), beslismoment elke 5 minuten, **$2.000 start**, adaptief risico (0,5–1%):
 
 | | Trades | Per dag | Winrate | Profit factor | Resultaat | Max DD |
 |---|---|---|---|---|---|---|
-| Zonder bijsturen | 70 | 2,3 | 36% | 1,17 | +4,6% | 10,6% |
-| Met Review Agent | 62 | 2,0 | 34% | 1,05 | +1,2% | 7,8% |
+| Zonder bijsturen | 70 | 2,3 | 36% | 1,20 | +$78,52 (+3,9%) | 7,3% |
+| Met Review Agent | 62 | 2,0 | 34% | 1,14 | +$43,58 (+2,2%) | 5,6% |
 
-Elke dag had 1 tot 3 trades. **Let op:** 30 dagen is statistisch veel te weinig om iets te concluderen. Het bijsturen leverde in deze periode minder rendement en minder drawdown op. Draai zelf langere backtests (`--days 90` of meer) en paper-trade minstens een paar weken voordat je echt geld inzet.
+Elke dag had 1 tot 3 trades. **Let op:** 30 dagen is statistisch veel te weinig om iets te concluderen. Ook hier leverde het bijsturen minder rendement en minder drawdown op. Draai zelf langere backtests (`--days 90` of meer) en paper-trade minstens een paar weken voordat je echt geld inzet.
 
 ## Tests
 

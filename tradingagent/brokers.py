@@ -32,7 +32,7 @@ def breakeven_trigger(trade: dict) -> float | None:
 
 
 class Broker:
-    min_amount: float = 0.001
+    min_amount: float = 0.0001
 
     def balance(self) -> float: ...
     def round_amount(self, amount: float) -> float: ...
@@ -52,7 +52,7 @@ class PaperBroker(Broker):
         self.storage = storage
         self.risk = risk
         if storage.get_kv("paper_balance") is None:
-            storage.set_kv("paper_balance", risk.starting_balance)
+            storage.set_kv("paper_balance", risk.capital_usd)
 
     def balance(self) -> float:
         return float(self.storage.get_kv("paper_balance"))
@@ -61,7 +61,7 @@ class PaperBroker(Broker):
         self.storage.set_kv("paper_balance", self.balance() + pnl)
 
     def round_amount(self, amount: float) -> float:
-        return float(int(amount * 1000) / 1000)   # 0.001 BTC stappen
+        return float(int(amount * 10_000) / 10_000)   # 0.0001 BTC stappen (zoals OKX)
 
     def _fill(self, price: float, side: str, opening: bool) -> float:
         buy = (side == "long") == opening

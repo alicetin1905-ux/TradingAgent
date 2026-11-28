@@ -16,8 +16,10 @@ schedule:
   review_delay_minutes: 240    # Review Agent kijkt 4 uur na de exit wat de grafiek deed
 
 risk:                          # parameters van de Execution Agent (worden NIET automatisch aangepast)
-  starting_balance: 10000      # alleen paper/backtest
-  risk_per_trade_pct: 1.0
+  capital_usd: 2000            # kapitaal voor de Execution Agent (+ zijn eigen winst/verlies)
+  adaptive_risk: true          # agent bepaalt zelf zijn risico: minder na verliezen / in drawdown
+  min_risk_per_trade_pct: 0.5
+  risk_per_trade_pct: 1.0      # maximum; de agent gaat hier nooit boven
   max_leverage: 5
   max_daily_loss_pct: 3.0
   max_drawdown_pct: 15.0

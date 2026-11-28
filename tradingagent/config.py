@@ -44,8 +44,15 @@ class ScheduleConfig:
 @dataclass
 class RiskConfig:
     """Parameters van de Execution Agent. Deze past de Review Agent NIET aan."""
-    starting_balance: float = 10_000.0   # alleen paper/backtest
-    risk_per_trade_pct: float = 1.0      # % van balans dat verloren gaat als SL geraakt wordt
+    # Kapitaal dat de Execution Agent mag gebruiken. Hij handelt met dit bedrag plus zijn eigen
+    # gerealiseerde winst/verlies, ook als er meer op de exchange-rekening staat (live/testnet:
+    # nooit meer dan de echte balans).
+    capital_usd: float = 2_000.0
+    # Maximaal risico per trade (% van zijn equity). Met adaptive_risk bepaalt de agent zelf
+    # hoeveel hij daarvan gebruikt: minder na verliesreeksen en bij drawdown.
+    risk_per_trade_pct: float = 1.0
+    min_risk_per_trade_pct: float = 0.5
+    adaptive_risk: bool = True
     max_leverage: float = 5.0
     max_daily_loss_pct: float = 3.0      # daarna geen nieuwe trades meer die dag
     max_drawdown_pct: float = 15.0       # kill switch vanaf piek-equity

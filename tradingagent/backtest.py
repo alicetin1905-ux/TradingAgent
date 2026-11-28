@@ -51,11 +51,11 @@ def run_backtest(cfg: Config, data: dict[str, pd.DataFrame], start_ms: int, end_
     trades = storage.closed_trades()
     stats = orch.review.stats()
     stats.update(
-        start_balance=cfg.risk.starting_balance,
+        start_balance=cfg.risk.capital_usd,
         end_balance=round(orch.execution.broker.balance(), 2),
         days=len(days),
         trades_per_day=round(len(trades) / max(1, len(days)), 2),
-        max_drawdown_pct=_max_dd(cfg.risk.starting_balance, trades),
+        max_drawdown_pct=_max_dd(cfg.risk.capital_usd, trades),
     )
     per_day = {}
     for tr in trades:

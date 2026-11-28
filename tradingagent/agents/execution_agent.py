@@ -31,6 +31,30 @@ class ExecutionAgent:
         self.mode = mode
         self.review_delay_ms = review_delay_ms
 
+    # ------------------------------------------------------ eigen kapitaal
+    def equity(self) -> float:
+        """Toegewezen kapitaal + eigen gerealiseerde PnL (nooit meer dan de echte balans)."""
+        eq = self.risk.capital_usd + self.storage.realized_pnl_since(0)
+        if self.mode != "paper":
+            eq = min(eq, self.broker.balance())
+        return eq
+
+    def risk_pct(self, equity: float, peak: float) -> tuple[float, str]:
+        """De agent bepaalt zelf zijn risico: vol risico als het goed gaat, minder na een
+        verliesreeks of in drawdown. Nooit meer dan risk_per_trade_pct."""
+        r = self.risk
+        if not r.adaptive_risk:
+            return r.risk_per_trade_pct, "vast risico"
+        streak = 0
+        for t in reversed(self.storage.closed_trades()[-5:]):
+            if t["pnl"] >= 0:
+                break
+            streak += 1
+        dd = (peak - equity) / peak * 100 if peak > 0 else 0.0
+        factor = max(0.5, 1 - 0.2 * streak) * max(0.5, 1 - 0.5 * dd / r.max_drawdown_pct)
+        pct = max(r.min_risk_per_trade_pct, min(r.risk_per_trade_pct, r.risk_per_trade_pct * factor))
+        return round(pct, 3), f"verliesreeks {streak}, drawdown {dd:.1f}%"
+
     # --------------------------------------------------------- risk gate
     def _update_peak(self, balance: float) -> float:
         peak = max(float(self.storage.get_kv("peak_equity") or balance), balance)
@@ -47,7 +71,7 @@ class ExecutionAgent:
         if self.storage.get_kv("halted"):
             return False, "KILL SWITCH actief (max drawdown bereikt) - handmatig resetten", 0.0
 
-        balance = self.broker.balance()
+        balance = self.equity()
         peak = self._update_peak(balance)
         if balance <= peak * (1 - r.max_drawdown_pct / 100):
             self.storage.set_kv("halted", True)
@@ -74,14 +98,16 @@ class ExecutionAgent:
         if rr < r.min_reward_risk:
             return False, f"reward/risk na fees {rr:.2f} < {r.min_reward_risk}", 0.0
 
-        risk_amount = balance * r.risk_per_trade_pct / 100 * risk_factor
+        pct, why = self.risk_pct(balance, peak)
+        risk_amount = balance * pct / 100 * risk_factor
         loss_per_btc = abs(entry - sl) + fee_cost
         amount = risk_amount / loss_per_btc
         max_amount = balance * r.max_leverage / entry
         amount = self.broker.round_amount(min(amount, max_amount))
         if amount <= 0 or amount < self.broker.min_amount:
             return False, f"positie te klein ({amount} BTC) voor deze balans/stop", 0.0
-        return True, f"ok: {amount} BTC, risico {risk_amount:.2f}, R:R {rr:.2f}", amount
+        return True, (f"ok: {amount} BTC, risico {risk_amount:.2f} ({pct * risk_factor:.2f}% van "
+                      f"{balance:.2f}; {why}), R:R {rr:.2f}"), amount
 
     # ----------------------------------------------------------- execute
     def execute(self, sig: Signal, signal_id: int, now_ms: int, risk_factor: float = 1.0) -> dict | None:
@@ -137,7 +163,7 @@ class ExecutionAgent:
                       review_due=ex["time"] + self.review_delay_ms)
         self.storage.update_trade(trade["id"], **values)
         trade.update(values)
-        self._update_peak(self.broker.balance())
+        self._update_peak(self.equity())
         log.info("TRADE GESLOTEN #%s %s: %s @ %.2f  PnL %.2f (%.2fR)",
                  trade["id"], trade["side"], ex["reason"], ex["price"], pnl, pnl_r)
         return trade
