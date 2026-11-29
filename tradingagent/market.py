@@ -108,7 +108,12 @@ def fetch_futures_history(ex: ccxt.Exchange, symbol: str, since_ms: int, until_m
             cursor = nxt
         return series_frame([r for r in rows if r[0] < until_ms])
 
+    try:
+        cs = float(ex.market(symbol).get("contractSize") or 1.0)
+    except Exception:
+        cs = 1.0
     return {
+        "contract_size": cs,
         "funding": paginate(lambda c: ex.fetch_funding_rate_history(symbol, since=c, limit=100), "fundingRate"),
         "oi": paginate(lambda c: ex.fetch_open_interest_history(symbol, "1h", since=c, limit=100), "openInterestAmount"),
         "ls": paginate(lambda c: ex.fetch_long_short_ratio_history(symbol, "1h", since=c, limit=100), "longShortRatio"),
@@ -132,6 +137,14 @@ class MarketData:
 
     def funding_rate_at(self, ts_ms: int) -> float | None:
         return None
+
+    def liquidation_map(self, now_ms: int, price: float, h1: pd.DataFrame | None) -> dict | None:
+        from .liquidity import estimate_liquidation_map
+        oi, cs = self.oi_history(now_ms)
+        return estimate_liquidation_map(h1, oi, now_ms, price, contract_size=cs)
+
+    def oi_history(self, now_ms: int) -> tuple[pd.DataFrame | None, float]:
+        return None, 1.0
 
     def now_ms(self) -> int:
         return int(time.time() * 1000)
@@ -187,6 +200,30 @@ class LiveMarketData(MarketData):
         t = self.ex.fetch_ticker(self.symbol)
         return float(t["last"])
 
+    def oi_history(self, now_ms: int) -> tuple[pd.DataFrame | None, float]:
+        """Open interest per uur over de laatste ~7 dagen (15 min gecachet)."""
+        c = getattr(self, "_oi_cache", None)
+        if c and now_ms - c[0] < 900_000:
+            return c[1], c[2]
+        rows, cursor = [], now_ms - 170 * 3_600_000
+        try:
+            for _ in range(5):
+                batch = self.ex.fetch_open_interest_history(self.symbol, "1h", since=cursor, limit=100)
+                if not batch:
+                    break
+                rows += [(int(b["timestamp"]), b.get("openInterestAmount")) for b in batch]
+                nxt = int(batch[-1]["timestamp"]) + 1
+                if nxt <= cursor or nxt >= now_ms:
+                    break
+                cursor = nxt
+            cs = float(self.ex.market(self.symbol).get("contractSize") or 1.0)
+        except Exception as e:
+            log.debug("oi-historie: %s", e)
+            return (c[1], c[2]) if c else (None, 1.0)
+        df = series_frame(rows)
+        self._oi_cache = (now_ms, df, cs)
+        return df, cs
+
     def funding_rate_at(self, ts_ms: int) -> float | None:
         """Actuele funding rate (5 min gecachet)."""
         c = getattr(self, "_funding_cache", None)
@@ -237,6 +274,10 @@ class HistoricalMarketData(MarketData):
 
     def futures(self, now_ms: int) -> dict | None:
         return futures_snapshot(self.fut, now_ms) or None if self.fut else None
+
+    def oi_history(self, now_ms: int) -> tuple[pd.DataFrame | None, float]:
+        oi = self.fut.get("oi")
+        return (oi[oi["ts"] <= now_ms] if oi is not None else None), float(self.fut.get("contract_size", 1.0))
 
     def funding_rate_at(self, ts_ms: int) -> float | None:
         f = self.fut.get("funding")

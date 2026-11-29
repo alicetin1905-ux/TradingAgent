@@ -572,3 +572,73 @@ def test_segment_stats_and_blocking(tmp_path):
     ra.block_segments(stats, 1, T0)
     assert params.blocked_segments["short+azie"] > T0
     assert "richting:short" not in params.blocked_segments      # nooit een hele richting
+
+
+# ------------------------------------------------------- liquidatieclusters
+def test_liquidation_map_model():
+    from tradingagent.liquidity import estimate_liquidation_map
+    hours = 30
+    ts = [T0 - T0 % 3_600_000 - (hours - i) * 3_600_000 for i in range(hours)]
+    h1 = pd.DataFrame({"ts": ts, "open": 50_000.0, "high": 50_100.0, "low": 49_900.0, "close": 50_050.0})
+    oi = pd.DataFrame({"ts": ts, "value": [1000.0] * 10 + [2000.0] * 20})       # +1000 BTC op uur 10
+    m = estimate_liquidation_map(h1, oi, ts[-1] + 3_600_000, 50_000.0, window_pct=12)
+    longs = [c for c in m["clusters"] if c["side"] == "long"]
+    shorts = [c for c in m["clusters"] if c["side"] == "short"]
+    # 10x long-liquidatie rond 50.017 x (1 - 0,1 + 0,005) = ~45.265; short rond ~54.769
+    assert any(abs(c["price"] - 45_265) < 200 for c in longs)
+    assert any(abs(c["price"] - 54_769) < 200 for c in shorts)
+    # koers zakt daarna tot 45.000: die long-liquidaties zijn weg
+    h1b = pd.concat([h1, pd.DataFrame({"ts": [ts[-1] + 3_600_000], "open": [50_000.0], "high": [50_000.0],
+                                        "low": [45_000.0], "close": [49_000.0]})])
+    oib = pd.concat([oi, pd.DataFrame({"ts": [ts[-1] + 3_600_000], "value": [2000.0]})])
+    m2 = estimate_liquidation_map(h1b, oib, ts[-1] + 7_200_000, 49_000.0, window_pct=12)
+    assert not any(abs(c["price"] - 45_265) < 200 and c["side"] == "long" for c in m2["clusters"])
+
+
+def test_liquidity_adjusts_entry_stop_and_target():
+    p = StrategyParams()
+    p.pullback_enabled = False
+    p.use_levels = False
+    a = ChartAgent(p)
+    base = a.decide(mk_snapshot(a), T0)                                    # entry 50.000, SL 49.820
+    snap = mk_snapshot(a)
+    snap["liquidity"] = {"clusters": [
+        {"price": 50_330.0, "side": "short", "strength": 0.3},            # boven: doel ervoor
+        {"price": 49_850.0, "side": "long", "strength": 0.25}]}           # onder, binnen 1,5 ATR: sweep
+    sig = a.decide(snap, T0)
+    assert sig.entry_mode == "sweep" and sig.entry == pytest.approx(49_840)
+    assert sig.take_profit == pytest.approx(50_320) and sig.take_profit != base.take_profit
+    snap2 = mk_snapshot(a)
+    snap2["liquidity"] = {"clusters": [{"price": 49_800.0, "side": "long", "strength": 0.25}]}
+    a.params.liq_sweep_atr = 0.5                                           # geen sweep, wel stop-bescherming
+    sig2 = a.decide(snap2, T0)
+    assert sig2.stop_loss == pytest.approx(49_770) and sig2.stop_loss < base.stop_loss
+
+
+# ------------------------------------------------------- lange-termijnvisie
+def test_outlook_view_and_alignment():
+    from tradingagent.outlook import alignment, outlook_view
+    targets = [{"date": "2027-02-18", "price": 75_000, "label": "18-02-2027"}]
+    now = int(pd.Timestamp("2026-11-29", tz="UTC").timestamp() * 1000)
+    bull = outlook_view(targets, now, 58_800)
+    assert bull["label"] == "sterk bullish" and bull["next_target"] == 75_000
+    assert alignment(bull, "short") == "tegen" and alignment(bull, "long") == "mee"
+    assert outlook_view(targets, now, 90_000)["score"] < 0
+    assert outlook_view(targets, int(pd.Timestamp("2027-03-01", tz="UTC").timestamp() * 1000), 70_000) is None
+
+
+def test_review_notes_trade_against_outlook(tmp_path):
+    candles = [(T0, 50_000, 50_520, 49_990, 50_500, 1)] + \
+              [(T0 + i * 60_000, 50_500, 50_520, 50_400, 50_450, 1) for i in range(1, 30)]
+    market = FakeMarket([(T0 - 60_000, 50_000, 50_000, 50_000, 50_000, 1)] + candles)
+    market.clock_ms = T0 + 40 * 60_000
+    st = Storage(":memory:")
+    ra = ReviewAgent(StrategyParams(), tmp_path / "p.json", market, st, lookahead_ms=35 * 60_000)
+    ra.outlook_targets = [{"date": "2024-06-01", "price": 100_000, "label": "juni 2024"}]   # T0 = nov 2023
+    tid = st.add_trade({"side": "short", "status": "closed", "entry_time": T0, "entry_price": 50_000, "amount": 0.1,
+                        "initial_stop_loss": 50_500, "stop_loss": 50_500, "take_profit": 49_000,
+                        "exit_time": T0 + 60_000, "exit_price": 50_500, "exit_reason": "stop_loss",
+                        "pnl": -52.0, "pnl_r": -1.04, "risk_amount": 50})
+    res = ra.review(st.get_trade(tid), market.clock_ms)
+    assert res["metrics"]["visie"]["trade"] == "tegen"
+    assert "tegen_visie" in [d["code"] for d in res["diagnoses"]]

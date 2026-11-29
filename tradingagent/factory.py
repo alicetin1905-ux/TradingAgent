@@ -34,6 +34,9 @@ def build(cfg: Config, market: MarketData | None = None, storage: Storage | None
                          min_occurrences=cfg.review.min_occurrences, window=cfg.review.window,
                          learning=cfg.review.learning, llm=make_llm(cfg.llm) if use_llm else None,
                          counterfactual=Counterfactual(chart, market, cfg.risk), review_cfg=cfg.review)
+    if cfg.outlook.enabled:
+        chart.outlook_targets = review.outlook_targets = list(cfg.outlook.targets)
+        chart.outlook_horizon = review.outlook_horizon = cfg.outlook.horizon_days
     orch = Orchestrator(cfg, market, storage, chart, execution, review)
     if live_news and cfg.news.enabled:
         from .news import NewsService

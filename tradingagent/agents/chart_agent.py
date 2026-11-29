@@ -14,6 +14,8 @@ Stappen:
   4. prijsniveaus (high/low van gisteren, weekopening, ronde getallen) bepalen waar het doel
      net vóór ligt en waar de stop net voorbij ligt
   5. geen nieuwe trades rond groot macro-nieuws (FOMC, CPI, banencijfers)
+  6. geschatte liquidatieclusters: entry net voorbij een cluster tegen de richting in (instappen
+     op de "sweep"), stop voorbij een cluster, doel net vóór een cluster in de trade-richting
 
 `analyze` verzamelt alle gegevens in een snapshot; `decide` neemt op basis daarvan de
 beslissing. Zo kan de Review Agent een oude beslissing later opnieuw doorrekenen met
@@ -89,6 +91,8 @@ def combine_score(tf: dict, p: StrategyParams) -> float:
 class ChartAgent:
     def __init__(self, params: StrategyParams):
         self.params = params
+        self.outlook_targets: list[dict] = []     # lange-termijnvisie (alleen voor segmenten)
+        self.outlook_horizon = 90.0
         self._ind_cache: dict[str, tuple[int, int, pd.Series]] = {}
 
     def _last_row(self, tf: str, df: pd.DataFrame) -> pd.Series:
@@ -205,7 +209,7 @@ class ChartAgent:
     def analyze(self, frames: dict[str, pd.DataFrame], now_ms: int, price: float | None = None,
                 threshold: float | None = None, relaxed: bool = False, last_call: bool = False,
                 futures: dict | None = None, news: dict | None = None, blackout: dict | None = None,
-                forced: bool = False) -> Signal:
+                forced: bool = False, liquidity: dict | None = None) -> Signal:
         """Verzamelt alle gegevens in een snapshot en laat `decide` beslissen.
 
         threshold: overschrijft de entry-drempel (dagminimum-fallback)
@@ -232,6 +236,8 @@ class ChartAgent:
                 snapshot["news"] = {k: news[k] for k in ("score", "count", "bullish", "bearish", "neutraal")}
             if blackout:
                 snapshot["blackout"] = blackout
+            if liquidity and liquidity.get("clusters"):
+                snapshot["liquidity"] = liquidity
         return self.decide(snapshot, now_ms, threshold=threshold, relaxed=relaxed, last_call=last_call, forced=forced)
 
     # ------------------------------------------------------------ decide
@@ -322,7 +328,12 @@ class ChartAgent:
         else:
             if "1d" in snap and snap["1d"]["trend"] * sgn <= -0.99:
                 reasons.append("zijwaarts signaal tegen een sterke dagtrend in")
-        blocked = self.blocked_segment(p, direction, mode, reg, now_ms, sig.forced)
+        from ..outlook import alignment, outlook_view
+        view = outlook_view(self.outlook_targets, now_ms, price, self.outlook_horizon) if self.outlook_targets else None
+        if view:
+            snapshot["outlook"] = view
+        snapshot["visie"] = alignment(view, direction)
+        blocked = self.blocked_segment(p, direction, mode, reg, now_ms, sig.forced, snapshot["visie"])
         if blocked:
             reasons.append(f"segment geblokkeerd door Review Agent: {blocked}")
         if reasons:
@@ -345,6 +356,21 @@ class ChartAgent:
                 else:
                     entry = price
 
+        # ---- liquidatieclusters (1): groot cluster vlak tegen de richting in -> instappen op de sweep
+        liq_adj: list[str] = []
+        strong = [c for c in (snapshot.get("liquidity") or {}).get("clusters", [])
+                  if c["strength"] >= p.liq_strong] if p.use_liquidity else []
+        against = "long" if sgn > 0 else "short"     # long-trade: long-liquidaties liggen eronder
+        with_dir = "short" if sgn > 0 else "long"    # long-trade: short-liquidaties erboven trekken aan
+        if mode == "trend" and not last_call:
+            for c in sorted(strong, key=lambda c: abs(c["price"] - entry)):
+                d = sgn * (entry - c["price"])
+                if c["side"] == against and 0 < d <= p.liq_sweep_atr * atr15:
+                    entry = c["price"] - sgn * 0.1 * atr15
+                    entry_mode, timeout = "sweep", int(p.pullback_timeout_minutes)
+                    liq_adj.append(f"entry net voorbij {c['side']}-liquidaties {c['price']:,.0f}")
+                    break
+
         # ---- stop
         if mode == "zijwaarts":
             ext = snap["15m"]["swing_high"] if sgn < 0 else snap["15m"]["swing_low"]
@@ -357,6 +383,15 @@ class ChartAgent:
             swing = snap["15m"]["swing_low"] if sgn > 0 else snap["15m"]["swing_high"]
             if swing is not None and sgn * (entry - swing) > 0 and abs(entry - swing) < 2 * sl_dist:
                 sl = min(sl, swing - 0.1 * atr15) if sgn > 0 else max(sl, swing + 0.1 * atr15)
+        # ---- liquidatieclusters (2): cluster tussen entry en stop -> stop er voorbij (max 1,6x risico)
+        for c in strong:
+            if c["side"] != against or sgn * (entry - c["price"]) <= 0:
+                continue
+            if sgn * (sl - c["price"]) >= -0.3 * atr15:       # cluster ligt binnen of vlak bij de stop
+                new_sl = c["price"] - sgn * 0.3 * atr15
+                if sgn * (sl - new_sl) > 0 and abs(entry - new_sl) <= 1.6 * abs(entry - sl):
+                    sl = new_sl
+                    liq_adj.append(f"stop voorbij {c['side']}-liquidaties {c['price']:,.0f}")
         risk = abs(entry - sl)
 
         # ---- doel
@@ -386,27 +421,38 @@ class ChartAgent:
                     lv.append(f"stop voorbij {L['name']}")
         snapshot["level_adjustments"] = lv
 
+        # ---- liquidatieclusters (3): doel net vóór het eerste grote cluster in de trade-richting
+        for c in sorted(strong, key=lambda c: sgn * (c["price"] - entry)):
+            d = sgn * (c["price"] - entry)
+            if c["side"] == with_dir and risk <= d <= 1.5 * p.reward_risk * risk:
+                tp = c["price"] - sgn * 0.1 * atr15
+                liq_adj.append(f"doel vóór {c['side']}-liquidaties {c['price']:,.0f}")
+                break
+        snapshot["liq_adjustments"] = liq_adj
+
         sig.direction = direction
         sig.entry, sig.stop_loss, sig.take_profit = round(entry, 2), round(sl, 2), round(tp, 2)
         sig.breakeven_at_r = p.breakeven_at_r
         sig.entry_mode, sig.entry_timeout_min = entry_mode, timeout
         snapshot.update(entry_mode=entry_mode, entry=sig.entry, stop_loss=sig.stop_loss, take_profit=sig.take_profit)
         reasons.append(f"{direction} ({reg}, {entry_mode}) confluence {confluence:+.3f}, agreement {agreement:.2f}"
-                       + (f"; {', '.join(lv)}" if lv else ""))
+                       + (f"; {', '.join(lv + liq_adj)}" if lv or liq_adj else ""))
         return sig
 
     # -------------------------------------------------------- segmenten
     @staticmethod
-    def segment_keys(direction: str, mode: str, regime: str, ts_ms: int, forced: bool) -> list[str]:
+    def segment_keys(direction: str, mode: str, regime: str, ts_ms: int, forced: bool,
+                     visie: str = "neutraal") -> list[str]:
         hour = (ts_ms // 3_600_000) % 24
         session = "azie" if hour < 8 else ("europa" if hour < 16 else "vs")
         return [f"richting:{direction}", f"sessie:{session}", f"regime:{regime}", f"modus:{mode}",
-                f"{direction}+{session}", f"verplicht:{'ja' if forced else 'nee'}"]
+                f"{direction}+{session}", f"verplicht:{'ja' if forced else 'nee'}",
+                f"visie:{visie}", f"{visie}-visie+{regime}"]
 
     def blocked_segment(self, p: StrategyParams, direction: str, mode: str, regime: str, now_ms: int,
-                        forced: bool) -> str | None:
+                        forced: bool, visie: str = "neutraal") -> str | None:
         blocked = p.blocked_segments or {}
-        for k in self.segment_keys(direction, mode, regime, now_ms, forced):
+        for k in self.segment_keys(direction, mode, regime, now_ms, forced, visie):
             until = blocked.get(k)
             if until and until > now_ms:
                 return k

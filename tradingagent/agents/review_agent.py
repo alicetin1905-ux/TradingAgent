@@ -47,6 +47,8 @@ class ReviewAgent:
         self.window = window
         self.learning = learning
         self.news = None   # NewsService (gezet door de factory als nieuws aan staat)
+        self.outlook_targets: list[dict] = []   # lange-termijnvisie van de eigenaar (achterhoofd)
+        self.outlook_horizon = 90.0
         self.cf = counterfactual          # Counterfactual (aanpassingen eerst doorrekenen)
         from ..config import ReviewConfig
         self.rc = review_cfg or ReviewConfig()
@@ -149,6 +151,10 @@ class ReviewAgent:
             elif nd and nd["score"] * sgn < -0.15:
                 add("nieuws_tijdens_trade", f"Tijdens de trade kwam {word} nieuws uit "
                     f"({nd[word]} {word} koppen, score {nd['score']:+.2f}).")
+            vz = m.get("visie")
+            if vz and vz["trade"] == "tegen":
+                add("tegen_visie", f"{trade['side'].capitalize()} tegen je lange-termijnvisie in "
+                    f"({vz['label']}: ${vz['next_target']:,.0f} rond {vz['next_label']}).".replace(",", "."))
             if m.get("mfe_r", 0) >= 0.8:
                 add("winst_weggegeven", f"Trade stond {m['mfe_r']:.1f}R in de plus maar eindigde in verlies.",
                     ("breakeven_at_r", -0.1))
@@ -211,8 +217,9 @@ class ReviewAgent:
         for s in self.storage.recent_closed_signals(500):
             snap = s.get("snapshot") or {}
             regime = (snap.get("regime") or {}).get("name", "onbekend")
+            visie = snap.get("visie") or self._visie(s["direction"], s["entry_time"], snap.get("price") or s.get("entry"))
             keys = ChartAgent.segment_keys(s["direction"], snap.get("mode", "trend"), regime, s["entry_time"],
-                                           bool(s.get("forced")))
+                                           bool(s.get("forced")), visie)
             for k in keys:
                 st = stats.setdefault(k, {"n": 0, "sum_r": 0.0, "wins": 0})
                 st["n"] += 1
@@ -224,6 +231,12 @@ class ReviewAgent:
             st["sum_r"] = round(st["sum_r"], 2)
         return dict(sorted(stats.items()))
 
+    def _visie(self, direction: str, ts: int, price: float | None) -> str:
+        from ..outlook import alignment, outlook_view
+        if not self.outlook_targets or not price:
+            return "neutraal"
+        return alignment(outlook_view(self.outlook_targets, ts, price, self.outlook_horizon), direction)
+
     def block_segments(self, stats: dict, trade_id: int, now_ms: int) -> list[dict]:
         out = []
         if not self.learning:
@@ -232,7 +245,7 @@ class ReviewAgent:
         for k, st in stats.items():
             # nooit een hele richting, sessie of regime blokkeren: alleen specifieke combinaties
             # (bijv. short + Aziatische sessie) en de zijwaarts-modus
-            if not ("+" in k or k == "modus:zijwaarts"):
+            if not ("+" in k or k == "modus:zijwaarts") or k.startswith("neutraal-visie"):
                 continue
             if st["n"] >= self.rc.segment_min_trades and st["avg_r"] <= self.rc.segment_block_avg_r \
                     and blocked.get(k, 0) <= now_ms:
@@ -268,6 +281,11 @@ class ReviewAgent:
         sig = self.storage.get_signal(trade["signal_id"]) if trade.get("signal_id") else None
         m = self.measure(trade)
         m["news"] = self.news_context(trade)
+        if self.outlook_targets:
+            from ..outlook import alignment, outlook_view
+            v = outlook_view(self.outlook_targets, trade["entry_time"], trade["entry_price"], self.outlook_horizon)
+            if v:
+                m["visie"] = {**v, "trade": alignment(v, trade["side"])}
         diagnoses = self.diagnose(trade, sig, m)
         applied = []
         recent = self.storage.reviews()[-(self.window - 1):] if self.window > 1 else []
@@ -340,7 +358,8 @@ class ReviewAgent:
             "trade_id": trade["id"], "ts": now_ms, "outcome": outcome,
             "mfe_r": m.get("mfe_r"), "mae_r": m.get("mae_r"),
             "diagnoses": [{k: v for k, v in d.items()} for d in diagnoses],
-            "adjustments": applied, "llm_analysis": llm_text, "news": m["news"],
+            "adjustments": applied, "llm_analysis": llm_text,
+            "news": {**m["news"], "visie": m.get("visie")},
         })
         self.storage.update_trade(trade["id"], reviewed=1)
         log.info("REVIEW trade #%s (%s, %.2fR): %s | %d aanpassingen",

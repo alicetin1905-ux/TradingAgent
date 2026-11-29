@@ -249,6 +249,8 @@ header{position:relative;z-index:2;display:flex;align-items:center;gap:20px;flex
     <div class="tfgrid" id="c-tfs"></div>
     <div class="sec"><span>Futures- &amp; nieuws-sentiment</span><b id="c-fut-w"></b></div>
     <div class="tfgrid" id="c-fut"></div>
+    <div class="sec"><span>Liquidatieclusters (geschat)</span><b id="c-liq-n"></b></div>
+    <div id="c-liq" style="display:grid;gap:4px"></div>
     <div class="sec"><span>Niveaus &amp; macro</span><b id="c-macro-n"></b></div>
     <div class="chips" id="c-levels" style="margin-top:0"></div>
     <div class="mono muted" style="font-size:11px;margin-top:8px" id="c-macro"></div>
@@ -321,6 +323,8 @@ header{position:relative;z-index:2;display:flex;align-items:center;gap:20px;flex
       <div>
         <div class="sec" style="margin-top:0"><span>Bijsturing Chart Agent</span><b id="r-chg-n"></b></div>
         <div class="list" id="r-changes" style="max-height:220px"></div>
+        <div class="sec"><span>Lange-termijnvisie</span><b id="r-vis-l"></b></div>
+        <div class="mono" style="font-size:11px;line-height:1.6" id="r-vis"></div>
         <div class="sec"><span>Segmenten</span><b>gem. R · winrate · n</b></div>
         <div class="list" id="r-seg" style="max-height:200px"></div>
         <div class="sec"><span>Nieuws</span><b id="r-news-n"></b></div>
@@ -353,7 +357,7 @@ const LABELS = {stop_te_krap:"stop te krap", verkeerde_richting:"verkeerde richt
   tegen_htf_trend:"tegen HTF-trend", te_volatiel:"te volatiel", te_laat_ingestapt:"te laat ingestapt", slechte_timing:"slechte timing",
   zijwaartse_markt:"zijwaartse markt", winst_weggegeven:"winst weggegeven", winst_drempel_terug:"drempel terug",
   tp_te_dichtbij:"TP te dichtbij", futures_accuracy:"futures-nauwkeurigheid", nieuws_tegen_trade:"nieuws tegen trade",
-  nieuws_tijdens_trade:"nieuws tijdens trade", nieuws_nauwkeurigheid:"nieuws-nauwkeurigheid", segment_verliest:"segment verliest", tp_te_ver:"TP te ver", breakeven_te_vroeg:"break-even te vroeg", tf_accuracy:"timeframe-nauwkeurigheid"};
+  nieuws_tijdens_trade:"nieuws tijdens trade", tegen_visie:"tegen je visie", nieuws_nauwkeurigheid:"nieuws-nauwkeurigheid", segment_verliest:"segment verliest", tp_te_ver:"TP te ver", breakeven_te_vroeg:"break-even te vroeg", tf_accuracy:"timeframe-nauwkeurigheid"};
 const lbl = c => LABELS[c] || c;
 
 /* ---------- tooltip ---------- */
@@ -446,6 +450,24 @@ function renderChart(c){
       [["Nieuws (6 uur)", n.count + " koppen"], ["Bullish / bearish", n.bullish + " / " + n.bearish], ["Score", signed(n.score, 2)],
        ["Gewicht", pct(c.w_news, 0)]]) : `<div class="tf"><span class="n" style="width:auto">Nieuws</span><span></span><span class="s muted">geen recente koppen</span></div>`;
   fb.querySelectorAll(".tf[data-tip]").forEach(el => bindTip(el, () => JSON.parse(el.dataset.tip)));
+  const lq = c.liquidity, lbox = $("c-liq");
+  if (!lq || !(lq.clusters || []).length) { lbox.innerHTML = `<div class="empty" style="padding:10px">Nog geen schatting (open-interest-historie nodig)</div>`; $("c-liq-n").textContent = ""; }
+  else {
+    $("c-liq-n").textContent = `${num(lq.total_btc, 0)} BTC binnen ±8%`;
+    const rows = lq.clusters.map(x => ({...x})), px = c.price, mx = Math.max(...rows.map(x => x.strength));
+    const strongMin = 0.15; let html = "", placed = false;
+    rows.forEach(x => {
+      if (!placed && x.price < px) { html += `<div class="mono" style="font-size:10.5px;color:var(--text);display:flex;align-items:center;gap:8px"><span style="flex:1;height:1px;background:#fff;opacity:.5"></span>koers ${usd(px, 0)}<span style="flex:1;height:1px;background:#fff;opacity:.5"></span></div>`; placed = true; }
+      const col = x.side === "short" ? "#fb923c" : "#a78bfa", w = Math.max(4, x.strength / mx * 100);
+      html += `<div class="tf" style="grid-template-columns:70px minmax(0,1fr) 112px;padding:2px 6px" data-tip='${esc(JSON.stringify([["Cluster", x.side + "-liquidaties"], ["Prijs", usd(x.price, 0)], ["Afstand", signed(x.dist_pct, 2) + "%"], ["Omvang", num(x.btc, 0) + " BTC (" + usd(x.usd, 0) + ")"], ["Aandeel", pct(x.strength, 0)], ["Groot", x.strength >= strongMin ? "ja" : "nee"]]))}'>
+        <span class="n" style="color:${col}">${usd(x.price, 0)}</span>
+        <div style="height:10px;border-radius:5px;background:rgba(255,255,255,.04);overflow:hidden"><i style="display:block;height:100%;width:${w}%;background:${col};opacity:${x.strength >= strongMin ? 1 : .45};box-shadow:0 0 8px ${col}"></i></div>
+        <span class="s" style="white-space:nowrap">${x.side === "short" ? "shorts" : "longs"} · ${pct(x.strength, 0)}</span></div>`;
+    });
+    if (!placed) html += `<div class="mono" style="font-size:10.5px;color:var(--text);text-align:center">— koers ${usd(px, 0)} —</div>`;
+    lbox.innerHTML = html + ((c.liq_adjustments || []).length ? `<div class="chips">${c.liq_adjustments.map(x => `<span class="chip ok">${esc(x)}</span>`).join("")}</div>` : "");
+    lbox.querySelectorAll(".tf[data-tip]").forEach(el => bindTip(el, () => JSON.parse(el.dataset.tip)));
+  }
   const lv = (c.levels || []).slice().sort((x, y) => y.price - x.price);
   $("c-levels").innerHTML = lv.map(L => `<span class="chip" style="background:rgba(34,211,238,.08);border-color:rgba(34,211,238,.3);color:#c6f6ff">${esc(L.name)} ${usd(L.price, 0)}</span>`).join("")
     + (c.level_adjustments || []).map(x => `<span class="chip ok">${esc(x)}</span>`).join("");
@@ -572,6 +594,11 @@ function renderReview(s){
     el.addEventListener("click", () => { el.classList.toggle("open"); el.classList.contains("open") ? openReviews.add(v.id) : openReviews.delete(v.id); });
     list.appendChild(el); });
 
+  const ov = s.chart?.outlook;
+  $("r-vis-l").textContent = ov ? ov.label : "uit";
+  $("r-vis").innerHTML = ov ? `${ov.targets.map(t => `<span class="chip" style="background:rgba(244,114,182,.08)">${esc(t.label)} ${usd(t.price, 0)}</span>`).join(" ")}
+    <div class="muted" style="margin-top:6px">Volgend doel ${usd(ov.next_target, 0)} over ${ov.days} dagen → ${signed(ov.expected_pct_horizon, 1)}% in 90 dagen. ${s.chart?.visie && s.chart.direction !== "none" ? "Huidig signaal: <b style='color:var(--text)'>" + esc(s.chart.visie) + " de visie</b>." : ""} In het achterhoofd: telt mee bij reviews en segmenten, dwingt geen trades af.</div>`
+    : `<span class="muted">Geen visie ingesteld (outlook.targets)</span>`;
   const seg = Object.entries(s.segments || {}).filter(([k]) => !k.startsWith("verplicht:nee")).sort((a, b) => b[1].n - a[1].n).slice(0, 10);
   const blockedNow = (s.chart && s.chart.blocked_segments) || {};
   $("r-seg").innerHTML = seg.length ? seg.map(([k, v]) => `<div class="chg"><span>${esc(k)}${blockedNow[k] ? ' <span style="color:var(--short)">⛔</span>' : ""}</span>

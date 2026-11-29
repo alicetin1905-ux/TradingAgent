@@ -40,6 +40,8 @@ BOUNDS: dict[str, tuple[float, float]] = {
     "pullback_atr": (0.0, 1.0),
     "pullback_max_atr": (0.3, 2.0),
     "level_min_r": (0.5, 2.0),
+    "liq_strong": (0.05, 0.40),
+    "liq_sweep_atr": (0.5, 3.0),
 }
 TF_WEIGHT_BOUNDS = (0.02, 0.40)
 
@@ -100,6 +102,10 @@ class StrategyParams:
     # prijsniveaus
     use_levels: bool = True
     level_min_r: float = 0.5            # dag-/weekniveau binnen 0,5R voor de entry = geen trade; verder = doel ervoor
+    # geschatte liquidatieclusters
+    use_liquidity: bool = True
+    liq_strong: float = 0.15            # cluster met >= 15% van alle liquidaties binnen +-8% = groot
+    liq_sweep_atr: float = 1.5          # groot cluster binnen 1,5 ATR tegen de richting -> sweep-entry
     # door de Review Agent tijdelijk geblokkeerde segmenten {segment: tot-timestamp-ms}
     blocked_segments: dict = field(default_factory=dict)
     version: int = 1

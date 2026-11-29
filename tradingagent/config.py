@@ -28,6 +28,8 @@ class ExchangeConfig:
     candles_per_timeframe: int = 300
     # Funding rate, open interest en long/short-verhouding meenemen in de analyse
     use_futures_data: bool = True
+    # Geschatte liquidatieclusters gebruiken voor stop, entry en doel
+    use_liquidity: bool = True
 
 
 @dataclass
@@ -122,6 +124,22 @@ class MacroConfig:
     refresh_hours: float = 6.0
 
 
+def _default_targets() -> list[dict]:
+    return [
+        {"date": "2027-02-18", "price": 75_000, "label": "18-02-2027"},
+        {"date": "2028-04-15", "price": 125_000, "label": "april 2028"},
+        {"date": "2029-08-15", "price": 180_000, "label": "Q3 2029"},
+    ]
+
+
+@dataclass
+class OutlookConfig:
+    """Lange-termijnvisie van de eigenaar: koersdoelen die de Review Agent in het achterhoofd houdt."""
+    enabled: bool = True
+    targets: list = field(default_factory=_default_targets)
+    horizon_days: float = 90.0
+
+
 @dataclass
 class ReviewConfig:
     learning: bool = True        # false = Review Agent analyseert wel, maar past niets aan
@@ -153,6 +171,7 @@ class Config:
     review: ReviewConfig = field(default_factory=ReviewConfig)
     news: NewsConfig = field(default_factory=NewsConfig)
     macro: MacroConfig = field(default_factory=MacroConfig)
+    outlook: OutlookConfig = field(default_factory=OutlookConfig)
     llm: LLMConfig = field(default_factory=LLMConfig)
     data_dir: str = "data"
 

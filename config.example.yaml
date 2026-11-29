@@ -6,6 +6,7 @@ exchange:
   mode: paper              # paper -> testnet -> live  (in deze volgorde testen!)
   candles_per_timeframe: 300
   use_futures_data: true   # funding rate, open interest en long/short-verhouding meewegen
+  use_liquidity: true      # geschatte liquidatieclusters gebruiken voor entry, stop en doel
 
 schedule:
   loop_seconds: 60
@@ -57,6 +58,13 @@ review:
   segment_min_trades: 15        # combinatie (bijv. short in de Aziatische sessie) met >= 15 trades ...
   segment_block_avg_r: -0.25    # ... en gemiddeld <= -0,25R wordt geblokkeerd ...
   segment_block_days: 14        # ... voor 14 dagen
+
+outlook:                        # jouw lange-termijnvisie: in het achterhoofd van de Review Agent
+  enabled: true
+  targets:
+    - {date: "2027-02-18", price: 75000, label: "18-02-2027"}
+    - {date: "2028-04-15", price: 125000, label: "april 2028"}
+    - {date: "2029-08-15", price: 180000, label: "Q3 2029"}
 
 macro:
   enabled: true                 # geen nieuwe trades rond FOMC/CPI/banencijfers

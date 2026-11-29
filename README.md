@@ -131,6 +131,44 @@ Elke exchange die ccxt ondersteunt en BTC perpetuals heeft, werkt (`okx`, `binan
   - Ronde getallen blokkeren geen trades: om de $1.000 ligt er bijna altijd een binnen 1R.
 - **Macro-blackout.** De gratis Forex Factory-weekkalender levert de belangrijke USD-events: FOMC, CPI, banencijfers. Van 60 minuten vóór tot 60 minuten na zo'n event opent de bot geen nieuwe trades. Dat geldt alleen live; voor backtests is geen historische kalender beschikbaar.
 
+## Liquidatieclusters
+
+Grote groepen liquidatieniveaus trekken de koers vaak aan. Raakt de koers zo'n cluster, dan volgt vaak een snelle uitschieter (een "sweep"), en die stopt posities met een krappe stop uit. Echte liquidatie-heatmaps zijn betaald, dus de bot **schat** ze zelf op dezelfde manier (`tradingagent/liquidity.py`):
+
+1. Elk uur waarin het open interest stijgt, telt als nieuwe posities rond de prijs van dat uur. Stijgt de koers in dat uur, dan vooral longs, anders vooral shorts.
+2. Die posities worden verdeeld over 10×, 25×, 50× en 100× leverage, met elk hun eigen liquidatieprijs.
+3. Daalt het open interest, dan zijn er posities gesloten en worden alle niveaus naar verhouding kleiner.
+4. Is de koers al door een niveau heen gegaan, dan zijn die posities geliquideerd en tellen ze niet meer mee.
+
+Een cluster met minstens 15% van alle geschatte liquidaties binnen ±8% van de koers telt als **groot**. Bij het plaatsen van een order gebruikt de Chart Agent zulke clusters zo:
+
+| Waar ligt het cluster | Wat de bot doet |
+|---|---|
+| tegen de richting in, binnen 1,5 ATR van de entry | limit-order net voorbij het cluster: instappen óp de sweep (`entry_mode: sweep`) |
+| tussen entry en stop, of vlak voorbij de stop | stop voorbij het cluster, zodat een sweep je niet uitstopt (maximaal 1,6× het oorspronkelijke risico) |
+| in de richting van de trade, tussen 1R en 1,5× het normale doel | doel net vóór het cluster: winst nemen terwijl de cascade plaatsvindt |
+
+- **Dashboard:** in de Chart-tegel staat een mini-heatmap, met short-liquidaties boven en long-liquidaties onder de koers.
+- **Live en backtest:** werkt allebei, met de open-interest-historie van OKX.
+- **Schatting:** het blijft een schatting, want exchanges publiceren de echte posities niet.
+- **Uitzetten:** `exchange.use_liquidity: false`.
+
+## Lange-termijnvisie (in het achterhoofd van de Review Agent)
+
+In `outlook.targets` staan jouw koersdoelen. Standaard zijn dat:
+
+| Moment | Koers |
+|---|---|
+| 18-02-2027 | $75.000 |
+| april 2028 | $125.000 |
+| Q3 2029 | $180.000 |
+
+- **Visie-score.** Uit het verwachte rendement tot het eerstvolgende doel, omgerekend naar 90 dagen, volgt een score van sterk bearish tot sterk bullish. Bij ~$58.800 eind november 2026 is dat **sterk bullish**: +28% in 90 dagen naar $75.000.
+- **Reviews.** De Review Agent noteert bij elke trade of hij **mee** of **tegen** je visie in ging. Bij een verliezende trade tegen de visie in stelt hij de diagnose `tegen_visie`. Staat Claude aan, dan krijgt die de visie ook mee, met de opdracht de trade toch op zijn eigen korte-termijnmerites te beoordelen.
+- **Segmenten.** Hij houdt `visie:mee` en `visie:tegen` bij, ook per regime. Een combinatie zoals "tegen de visie in tijdens een trend" blokkeert hij alleen als die over minstens 15 trades gemiddeld −0,25R of slechter scoort.
+- **Geen dwang.** De visie dwingt geen trades af en weegt niet mee in de confluence. De bot handelt op minuten tot uren, je visie gaat over jaren.
+- **Dashboard:** de visie staat in de Review-tegel.
+
 ## Orders en exits
 
 - **Entry met een limit-order (post-only, maker-fee 0,02%)** in plaats van een market-order (taker-fee 0,05%).
@@ -239,6 +277,8 @@ Zet `llm.enabled: true` en `ANTHROPIC_API_KEY`. Bij elk verlies krijgt Claude (`
 | v2: limit-orders, eerste winstname + trailing, futures-data | 59 | 63% | 1,60 | +$429 | 12,7% |
 | **v3: + regime, terugval-entries, niveaus, funding-kosten, kwaliteit-sizing, weeklimiet, getest leren** | 60 | 60% | 1,31 | **+$226** | **5,8%** |
 | v3 zonder leren | 61 | 61% | 1,28 | +$223 | 6,1% |
+| v4: + liquidatieclusters (met leren) | 61 | 61% | 1,24 | +$181 | 5,8% |
+| v4 zonder leren | 59 | 63% | 1,37 | +$271 | 4,7% |
 
 - **Wat v3 anders maakt:** minder rendement dan v2, maar de grootste daling is gehalveerd.
   - Zwakke signalen krijgen minder risico.
@@ -247,6 +287,7 @@ Zet `llm.enabled: true` en `ANTHROPIC_API_KEY`. Bij elk verlies krijgt Claude (`
 - **Wat er tijdens het testen werd bijgesteld:**
   - Ronde getallen blokkeren geen trades meer, omdat ze vrijwel elke trade tegenhielden.
   - Het blokkeren van segmenten is beperkt tot specifieke combinaties. Eerst blokkeerde de Review Agent in deze dalende maand "alle shorts".
+- **Liquidatieclusters (v4):** met leren −$45, zonder leren +$48 ten opzichte van v3, en een iets kleinere maximale daling. Dat is niet van toeval te onderscheiden; ze staan standaard aan.
 - **Het leren** maakt met de doorreken-test geen schade meer: +$226 met tegenover +$223 zonder. Voorheen kostte het soms veel rendement.
 - **Niet in de backtest:** nieuws en de macro-kalender, want daarvan zijn geen historische gegevens.
 
