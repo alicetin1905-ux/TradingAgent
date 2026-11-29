@@ -84,6 +84,19 @@ De lijnen tussen de tegels lichten op als er echt iets gebeurt:
 - een gesloten trade (Execution → Review);
 - een parameteraanpassing (Review → Chart).
 
+**BTC-grafiek met aantekeningen:** de Chart Agent-tegel toont een candlestick-grafiek (15m; op de
+detailpagina ook 1u en 4u, met EMA 20, dag high/low, weekopening en entry/SL/TP). Terwijl hij de markt
+leest schrijft de Chart Agent korte aantekeningen op de grafiek:
+- regimewissel;
+- momentum dat draait;
+- een gebroken niveau;
+- een RSI-extreem op 1u;
+- een groot liquidatiecluster vlakbij;
+- een macro-event;
+- een entry-signaal.
+
+Alleen de laatste 5 blijven staan: nummer 1 is de nieuwste, en bij een nieuwe aantekening valt de oudste weg.
+
 **Als app opslaan:** het dashboard heeft een eigen icoon en manifest.
 - In Safari op de Mac: **Archief → Voeg toe aan Dock**. Het opent dan als losse app, zonder adresbalk.
 - In Chrome: het installeer-icoon in de adresbalk.

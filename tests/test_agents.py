@@ -784,3 +784,40 @@ def test_pages_publisher_throttles_and_survives_errors(tmp_path):
     pub._thread.join(30)
     assert pub._last_error            # fout gelogd, geen crash
     assert not pub.maybe_publish(1_000_000 + 60_000)   # binnen 2 min: niet opnieuw
+
+
+def test_annotator_keeps_last_five_and_reads_market(tmp_path):
+    from types import SimpleNamespace
+    from tradingagent.annotations import Annotator
+    from tradingagent.storage import Storage
+    st = Storage(":memory:")
+    a = Annotator(st)
+    H = 3_600_000
+
+    def sig(conf, regime, rsi=50, levels=()):
+        return SimpleNamespace(confluence=conf, agreement=0.8, snapshot={
+            "timeframes": {"1h": {"rsi": rsi}}, "regime": {"name": regime, "adx_1h": 30},
+            "levels": [{"name": n, "price": p} for n, p in levels]})
+    lv = [("high gisteren", 60_000)]
+    assert a.observe(0, 59_900, sig(0.3, "zijwaarts", levels=lv)) == []        # eerste keer: alleen status
+    new = a.observe(H, 60_100, sig(-0.3, "trend", rsi=75, levels=lv))
+    kinds = {n["kind"] for n in new}
+    assert {"regime", "momentum", "niveau", "rsi"} <= kinds
+    lvl = next(n for n in new if n["kind"] == "niveau")
+    assert lvl["price"] == 60_000 and "boven" in lvl["text"] and lvl["dir"] == "long"
+    # zelfde situatie direct opnieuw: niets nieuws (geen herhaling)
+    assert a.observe(H + 60_000, 60_120, sig(-0.3, "trend", rsi=76, levels=lv)) == []
+    for i in range(6):
+        a.add(2 * H + i, 60_000, "test", f"n{i}")
+    notes = a.notes()
+    assert len(notes) == 5 and notes[-1]["text"] == "n5" and notes[0]["text"] == "n1"   # oudste valt weg
+
+
+def test_candle_series_adds_forming_candle():
+    from tradingagent.annotations import candle_series
+    m15 = pd.DataFrame({"ts": [0, 900_000], "open": [1, 2], "high": [3, 4], "low": [0.5, 1.5], "close": [2, 3], "volume": [1, 1]})
+    m1 = pd.DataFrame({"ts": [1_800_000, 1_860_000], "open": [3.1, 3.2], "high": [3.6, 3.4], "low": [3.0, 2.9],
+                       "close": [3.2, 3.3], "volume": [1, 1]})
+    out = candle_series({"15m": m15, "1m": m1}, 3.5, 1_900_000)
+    assert len(out["15m"]) == 3
+    assert out["15m"][-1] == [1_800_000, 3.1, 3.6, 2.9, 3.5]

@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 from .agents.chart_agent import ChartAgent
 from .agents.execution_agent import ExecutionAgent, day_start_ms
 from .agents.review_agent import ReviewAgent
+from .annotations import Annotator, candle_series
 from .config import Config
 from .market import MarketData
 from .storage import Storage
@@ -35,6 +36,7 @@ class Orchestrator:
         self.news = None          # NewsService (alleen live; historisch nieuws bestaat niet via RSS)
         self.macro = None         # MacroCalendar (alleen live)
         self._last_sig = None
+        self.annotator = Annotator(storage)
 
     def quota_state(self, now_ms: int) -> dict:
         s = self.cfg.schedule
@@ -64,12 +66,16 @@ class Orchestrator:
     def publish_state(self, now_ms: int, sig=None) -> None:
         """Schrijft de actuele toestand van de drie agents weg voor het dashboard."""
         price = self.market.last_price(now_ms)
+        frames = self.market.frames(now_ms)
         if sig is None:   # Chart Agent blijft ook analyseren als er een positie open staat
-            frames = self.market.frames(now_ms)
             sig = self.chart.analyze(frames, now_ms, price, futures=self._futures(now_ms),
                                      news=self._news(now_ms), blackout=self._blackout(now_ms),
                                      liquidity=self._liquidity(now_ms, frames, price))
         snap = sig.snapshot
+        try:
+            self.annotator.observe(now_ms, price, sig)
+        except Exception:
+            log.exception("aantekeningen bijwerken mislukt")
         self.storage.set_kv("chart_state", {
             "ts": now_ms, "price": price, "direction": sig.direction, "confluence": sig.confluence,
             "agreement": sig.agreement, "confidence": sig.confidence, "reasons": sig.reasons,
@@ -87,6 +93,8 @@ class Orchestrator:
             "entry_mode": sig.entry_mode, "level_adjustments": snap.get("level_adjustments"),
             "macro": {"blackout": self._blackout(now_ms),
                       "upcoming": self.macro.upcoming(now_ms) if self.macro else []},
+            "candles": candle_series(frames, price, now_ms),
+            "notes": self.annotator.notes(),
             "blocked_segments": {k: v for k, v in (self.chart.params.blocked_segments or {}).items() if v > now_ms},
         })
         self.storage.set_kv("execution_state", self.execution.state(now_ms, price))
@@ -164,6 +172,10 @@ class Orchestrator:
 
         ok, reason, _ = self.execution.evaluate(sig, now_ms, 0.5 if forced else 1.0)
         sig_id = self.storage.add_signal(sig.to_dict(), "executed" if ok else "rejected", reason)
+        try:
+            self.annotator.signal(now_ms, sig, ok, reason)
+        except Exception:
+            log.exception("aantekening signaal mislukt")
         if ok:
             # last call: market-order zodat het dagminimum niet strandt op een ongevulde limit-order
             trade = self.execution.execute(sig, sig_id, now_ms, risk_factor=0.5 if forced else 1.0,
