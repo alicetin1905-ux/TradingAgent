@@ -38,10 +38,13 @@ class ScheduleConfig:
     min_trades_per_day: int = 1
     max_trades_per_day: int = 5
     cooldown_minutes: int = 60          # minimale tijd tussen twee entries
-    # Vanaf dit uur (UTC) zonder trade vandaag zakt de drempel naar de fallback-drempel
-    force_after_hour_utc: int = 18
-    # Laatste kans (UTC): nog soepelere drempel, maar nooit tegen de 4h/1d trend in
-    last_call_hour_utc: int = 21
+    # Vanaf dit uur (lokale tijd, zie timezone) zonder trade vandaag zakt de drempel naar de fallback-drempel
+    # Tijdzone voor de handelsdag (quotum, daglimiet), de week (weeklimiet) en het dashboard.
+    # IANA-naam (volgt zomer-/wintertijd) of een vaste afwijking zoals "+01:00" / "UTC+1".
+    timezone: str = "Europe/Brussels"
+    force_after_hour: int = 18
+    # Laatste kans (lokale tijd): nog soepelere drempel, maar nooit tegen de 4h/1d trend in
+    last_call_hour: int = 21
     review_delay_minutes: int = 240     # wacht na exit zodat de reviewer "wat gebeurde erna" kan zien
 
 
@@ -191,7 +194,26 @@ class Config:
         return asdict(self)
 
 
+_RENAMED = {"force_after_hour_utc": "force_after_hour", "last_call_hour_utc": "last_call_hour"}
+
+
+def tzinfo_from(name: str):
+    """'Europe/Brussels' (zomer-/wintertijd), '+01:00', 'UTC+1' of 'UTC'."""
+    import re
+    from datetime import timedelta, timezone as _tz
+    n = (name or "UTC").strip()
+    m = re.fullmatch(r"(?:UTC|GMT)?\s*([+-])(\d{1,2})(?::?(\d{2}))?", n, re.I)
+    if m:
+        sign = 1 if m.group(1) == "+" else -1
+        return _tz(sign * timedelta(hours=int(m.group(2)), minutes=int(m.group(3) or 0)), n)
+    if n.upper() in ("UTC", "GMT", "Z"):
+        return _tz.utc
+    from zoneinfo import ZoneInfo
+    return ZoneInfo(n)
+
+
 def _merge(dc: Any, data: dict) -> None:
+    data = {_RENAMED.get(k, k): v for k, v in (data or {}).items()}   # oude sleutelnamen blijven werken
     valid = {f.name: f for f in fields(dc)}
     for key, value in (data or {}).items():
         if key not in valid:
@@ -211,6 +233,7 @@ def load_config(path: str | os.PathLike | None = None) -> Config:
             _merge(cfg, yaml.safe_load(fh) or {})
     if cfg.exchange.mode not in ("paper", "testnet", "live"):
         raise ValueError("exchange.mode moet paper, testnet of live zijn")
+    tzinfo_from(cfg.schedule.timezone)          # ongeldige tijdzone -> meteen een duidelijke fout
     if cfg.risk.order_type not in ("limit", "market"):
         raise ValueError("risk.order_type moet limit of market zijn")
     if not 0 <= cfg.risk.partial_tp_fraction < 1:

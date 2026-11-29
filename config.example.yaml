@@ -13,8 +13,9 @@ schedule:
   min_trades_per_day: 1
   max_trades_per_day: 5
   cooldown_minutes: 60
-  force_after_hour_utc: 18     # nog geen trade? soepelere drempel (halve positiegrootte)
-  last_call_hour_utc: 21       # laatste kans, maar nooit tegen de 4h/1D trend in
+  timezone: Europe/Brussels    # handelsdag, week en dashboard in jouw tijd (of vast: "+01:00")
+  force_after_hour: 18         # nog geen trade om 18:00? soepelere drempel (halve positiegrootte)
+  last_call_hour: 21           # laatste kans om 21:00, maar nooit tegen de 4h/1D trend in
   review_delay_minutes: 240    # Review Agent kijkt 4 uur na de exit wat de grafiek deed
 
 risk:                          # parameters van de Execution Agent (worden NIET automatisch aangepast)

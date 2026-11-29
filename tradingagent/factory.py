@@ -27,7 +27,10 @@ def build(cfg: Config, market: MarketData | None = None, storage: Storage | None
         broker = CcxtBroker(exchange or make_exchange(cfg.exchange, authenticated=True), cfg.exchange.symbol, cfg.risk)
     delay = cfg.schedule.review_delay_minutes * 60_000
     chart = ChartAgent(params)
-    execution = ExecutionAgent(cfg.risk, broker, storage, cfg.exchange.mode, delay)
+    from .config import tzinfo_from
+
+    execution = ExecutionAgent(cfg.risk, broker, storage, cfg.exchange.mode, delay,
+                               tz=tzinfo_from(cfg.schedule.timezone))
     from .agents.counterfactual import Counterfactual
 
     review = ReviewAgent(params, cfg.params_path, market, storage, lookahead_ms=delay,

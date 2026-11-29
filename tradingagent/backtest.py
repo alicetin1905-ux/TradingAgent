@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from .config import Config
+from .config import Config, tzinfo_from
 from .factory import build
 from .market import HistoricalMarketData
 from .storage import Storage
@@ -65,7 +65,7 @@ def run_backtest(cfg: Config, data: dict[str, pd.DataFrame], start_ms: int, end_
     )
     per_day = {}
     for tr in trades:
-        d = pd.Timestamp(tr["entry_time"], unit="ms", tz="UTC").date().isoformat()
+        d = pd.Timestamp(tr["entry_time"], unit="ms", tz="UTC").tz_convert(tzinfo_from(cfg.schedule.timezone)).date().isoformat()
         per_day[d] = per_day.get(d, 0) + 1
     return {"stats": stats, "trades": trades, "param_changes": storage.param_changes(),
             "reviews": storage.reviews(), "final_params": orch.chart.params.to_dict(),

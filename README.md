@@ -84,6 +84,11 @@ De lijnen tussen de tegels lichten op als er echt iets gebeurt:
 - een gesloten trade (Execution → Review);
 - een parameteraanpassing (Review → Chart).
 
+**Als app opslaan:** het dashboard heeft een eigen icoon en manifest.
+- In Safari op de Mac: **Archief → Voeg toe aan Dock**. Het opent dan als losse app, zonder adresbalk.
+- In Chrome: het installeer-icoon in de adresbalk.
+- Op de iPhone, via je wifi (zie hieronder): Deel-knop → **Zet op beginscherm**.
+
 Het dashboard leest alleen; het kan niets aan de bot veranderen. Het luistert standaard alleen op je eigen computer. Met `--host 0.0.0.0` open je het ook op je telefoon via je wifi (`http://<ip-van-je-pc>:8050`). Doe dat alleen op je eigen netwerk.
 
 ### 24/7 op een Mac (bijv. Mac mini)
@@ -212,7 +217,7 @@ In `outlook.targets` staan jouw koersdoelen. Standaard zijn dat:
   - Is de funding duur tegen je richting (> 0,03%), dan opent de bot in het kwartier ervoor geen trade.
   - Een positie die nog niet in de plus staat (< 0,3R), sluit hij vlak voor zo'n betaling.
 - **Signaalkwaliteit.** Een sterk signaal krijgt het volle risico, een randgeval 60%.
-- **Weeklimiet:** $300 verlies per week (maandag 00:00 UTC), naast de daglimiet van $150. Een nieuwe trade riskeert nooit meer dan wat er die dag of week nog over is.
+- **Weeklimiet:** $300 verlies per week (vanaf maandag 00:00 in jouw tijdzone), naast de daglimiet van $150. Een nieuwe trade riskeert nooit meer dan wat er die dag of week nog over is.
 - **Veilige herstart (live).** Bij het starten vergelijkt de Execution Agent de database met de exchange.
   - Ontbreekt de stop-loss van een open positie, dan plaatst hij die opnieuw.
   - Staat er een onbekende positie open, dan neemt hij die over met een noodstop op 3%.
@@ -250,10 +255,13 @@ Naast de grafieken kijkt de Chart Agent naar drie futures-signalen. OKX levert d
 
 ## Het dagquotum (minimaal 1, maximaal 5 trades)
 
-- Maximaal 5 entries per UTC-dag, minimaal 60 minuten tussen entries en nooit twee posities tegelijk.
-- Tot 18:00 UTC handelt de Chart Agent alleen bij een sterk signaal (`entry_threshold`).
-- Is er om **18:00 UTC** nog geen trade, dan zakt de drempel naar `fallback_threshold` en vervallen het agreement- en ADX-filter. De positie is dan **half zo groot**.
-- Vanaf **21:00 UTC** ("last call") is de richting van de confluence genoeg. De bot handelt dan nog steeds **nooit tegen de 4h/1D-trend in** en stapt niet in bij extreme volatiliteit.
+Alle tijden hieronder zijn in `schedule.timezone`, standaard `Europe/Brussels`: UTC+1 in de winter, UTC+2 in de zomer. Ook de daglimiet, de weeklimiet en het dashboard gebruiken deze tijdzone. Een vaste afwijking kan ook, zoals `"+01:00"`. Funding-momenten en de handelssessies (Azië, Europa, VS) blijven in UTC; het dashboard toont ze in jouw tijd.
+
+
+- Maximaal 5 entries per dag (middernacht tot middernacht in `schedule.timezone`, standaard Europe/Brussels), minimaal 60 minuten tussen entries en nooit twee posities tegelijk.
+- Tot 18:00 handelt de Chart Agent alleen bij een sterk signaal (`entry_threshold`).
+- Is er om **18:00** nog geen trade, dan zakt de drempel naar `fallback_threshold` en vervallen het agreement- en ADX-filter. De positie is dan **half zo groot**.
+- Vanaf **21:00** ("last call") is de richting van de confluence genoeg. De bot handelt dan nog steeds **nooit tegen de 4h/1D-trend in** en stapt niet in bij extreme volatiliteit.
 - De Execution Agent kan ook een verplichte trade weigeren, bijvoorbeeld als de dagverlieslimiet bereikt is. Het minimum is dus een doel en geen harde garantie. Dat is bewust zo: de bot neemt geen onverantwoorde trade alleen om een quotum te halen.
 
 ## Hoe de Review Agent bijstuurt

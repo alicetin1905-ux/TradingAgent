@@ -704,3 +704,48 @@ def test_tune_exits_adopts_better_variant(tmp_path):
     out = ra.tune_exits(10, T0)
     assert out and out[0]["param"] == "trail_r" and params.trail_r == pytest.approx(1.25)
     assert st.get_kv("exit_tuning")["gekozen"]["param"] == "trail_r"
+
+
+# ----------------------------------------------------------------- tijdzone
+def test_timezone_day_and_week_boundaries():
+    from tradingagent.agents.execution_agent import day_start_ms, week_start_ms
+    from tradingagent.config import tzinfo_from
+    bxl = tzinfo_from("Europe/Brussels")
+    # zo 29-11-2026 23:30 UTC = ma 30-11 00:30 in Brussel (UTC+1)
+    t = int(pd.Timestamp("2026-11-29 23:30", tz="UTC").timestamp() * 1000)
+    assert day_start_ms(t, bxl) == int(pd.Timestamp("2026-11-29 23:00", tz="UTC").timestamp() * 1000)
+    assert week_start_ms(t, bxl) == day_start_ms(t, bxl)               # het is al maandag in Brussel
+    assert day_start_ms(t) == int(pd.Timestamp("2026-11-29", tz="UTC").timestamp() * 1000)   # in UTC nog zondag
+    # zomertijd: 1 juli 00:00 Brussel = 30 juni 22:00 UTC
+    s = int(pd.Timestamp("2027-07-01 06:00", tz="UTC").timestamp() * 1000)
+    assert day_start_ms(s, bxl) == int(pd.Timestamp("2027-06-30 22:00", tz="UTC").timestamp() * 1000)
+    fixed = tzinfo_from("UTC+1")
+    assert day_start_ms(s, fixed) == int(pd.Timestamp("2027-06-30 23:00", tz="UTC").timestamp() * 1000)
+    assert tzinfo_from("+01:00").utcoffset(None).total_seconds() == 3600
+
+
+def test_old_config_keys_still_work(tmp_path):
+    from tradingagent.config import load_config
+    p = tmp_path / "c.yaml"
+    p.write_text("schedule:\n  force_after_hour_utc: 17\n  last_call_hour_utc: 20\ndata_dir: " + str(tmp_path) + "\n")
+    c = load_config(p)
+    assert c.schedule.force_after_hour == 17 and c.schedule.last_call_hour == 20
+    assert c.schedule.timezone == "Europe/Brussels"
+
+
+def test_dashboard_serves_web_app_files(tmp_path):
+    import threading, urllib.request
+    from http.server import ThreadingHTTPServer
+    from tradingagent.dashboard.server import make_handler
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(Config(data_dir=str(tmp_path)), tmp_path / "x.db"))
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{httpd.server_address[1]}"
+    try:
+        html = urllib.request.urlopen(base + "/").read().decode()
+        assert 'rel="manifest"' in html and "apple-touch-icon" in html
+        for path, ctype in [("/manifest.webmanifest", "application/manifest+json"), ("/icon-512.png", "image/png"),
+                            ("/apple-touch-icon.png", "image/png"), ("/icon.svg", "image/svg+xml")]:
+            r = urllib.request.urlopen(base + path)
+            assert r.headers["Content-Type"] == ctype and len(r.read()) > 100
+    finally:
+        httpd.shutdown()
