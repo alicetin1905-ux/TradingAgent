@@ -89,8 +89,10 @@ class ExecutionAgent:
         today = day_start_ms(now_ms)
         day_pnl = self.storage.realized_pnl_since(today)
         day_start_balance = balance - day_pnl
-        if day_pnl <= -day_start_balance * r.max_daily_loss_pct / 100:
-            return False, f"dagverlieslimiet bereikt ({day_pnl:.2f})", 0.0
+        day_limit = r.max_daily_loss_usd if r.max_daily_loss_usd > 0 else day_start_balance * r.max_daily_loss_pct / 100
+        day_budget = day_limit + day_pnl          # wat er vandaag nog verloren mag worden
+        if day_budget <= 0:
+            return False, f"dagverlieslimiet bereikt ({day_pnl:.2f} van -{day_limit:.2f})", 0.0
 
         entry, sl, tp = sig.entry, sig.stop_loss, sig.take_profit
         long = sig.direction == "long"
@@ -108,6 +110,9 @@ class ExecutionAgent:
 
         pct, why = self.risk_pct(balance, peak)
         risk_amount = balance * pct / 100 * risk_factor
+        if risk_amount > day_budget:              # nooit voorbij de dagverlieslimiet riskeren
+            risk_amount = day_budget
+            why += f", beperkt door dagbudget {day_budget:.2f}"
         loss_per_btc = abs(entry - sl) + fee_cost
         amount = risk_amount / loss_per_btc
         max_amount = balance * r.max_leverage / entry

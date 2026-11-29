@@ -22,7 +22,8 @@ risk:                          # parameters van de Execution Agent (worden NIET 
   risk_per_trade_usd: 50       # risico per trade bij de start (USDT); groeit/krimpt mee met equity
   risk_per_trade_pct: 1.0      # alleen gebruikt als risk_per_trade_usd: 0
   max_leverage: 5
-  max_daily_loss_pct: 3.0
+  max_daily_loss_usd: 150      # dagverlieslimiet in USDT; daarna geen trades meer die dag
+  max_daily_loss_pct: 3.0      # alleen gebruikt als max_daily_loss_usd: 0
   max_drawdown_pct: 15.0
   min_reward_risk: 1.2
   max_sl_distance_pct: 3.0

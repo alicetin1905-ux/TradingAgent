@@ -59,7 +59,11 @@ class RiskConfig:
     min_risk_per_trade_pct: float = 0.5
     adaptive_risk: bool = True
     max_leverage: float = 5.0
-    max_daily_loss_pct: float = 3.0      # daarna geen nieuwe trades meer die dag
+    # Dagverlieslimiet in USDT: is het gerealiseerde verlies vandaag (incl. fees) zo groot,
+    # dan geen nieuwe trades meer die dag. Een nieuwe trade riskeert nooit meer dan wat er
+    # nog over is tot deze limiet. Zet op 0 om max_daily_loss_pct te gebruiken.
+    max_daily_loss_usd: float = 150.0
+    max_daily_loss_pct: float = 3.0      # alleen gebruikt als max_daily_loss_usd = 0
     max_drawdown_pct: float = 15.0       # kill switch vanaf piek-equity
     min_reward_risk: float = 1.2         # signalen met slechtere R:R worden geweigerd
     max_sl_distance_pct: float = 3.0     # SL verder dan dit % van entry -> weigeren
