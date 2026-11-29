@@ -112,6 +112,7 @@ def build_state(cfg: Config, db_path: Path) -> dict:
             "execution": _kv(conn, "execution_state"),
             "quota": _kv(conn, "quota_state"),
             "segments": _kv(conn, "segments", {}),
+            "exit_tuning": _kv(conn, "exit_tuning"),
             "review": {"stats": stats, "reviews": reviews, "changes": changes},
             "trades": closed[-40:][::-1],
             "signals": signals,

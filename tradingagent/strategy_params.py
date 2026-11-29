@@ -42,6 +42,8 @@ BOUNDS: dict[str, tuple[float, float]] = {
     "level_min_r": (0.5, 2.0),
     "liq_strong": (0.05, 0.40),
     "liq_sweep_atr": (0.5, 3.0),
+    "trail_r": (0.5, 2.5),
+    "partial_fraction": (0.2, 0.8),
 }
 TF_WEIGHT_BOUNDS = (0.02, 0.40)
 
@@ -82,6 +84,8 @@ class StrategyParams:
     sl_atr_mult: float = 1.8            # SL afstand = mult * ATR(15m), minstens voorbij swing
     reward_risk: float = 2.0            # TP = entry +/- reward_risk * risico
     breakeven_at_r: float = 1.0         # bij +X R: eerste winstname, SL naar break-even, daarna trailing
+    partial_fraction: float = 0.5       # deel van de positie bij de eerste winstname (leerbaar)
+    trail_r: float = 1.0                # afstand meeschuivende stop na de eerste winstname, in R (leerbaar)
     max_entry_atr_pct_5m: float = 0.60  # niet instappen als ATR(5m) in % hoger is (chaos)
     min_adx_1h: float = 12.0            # minimale trendsterkte op 1h
     overextended_rsi: float = 75.0      # RSI(15m/1h) voorbij dit niveau in trade-richting = te laat

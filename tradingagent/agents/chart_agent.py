@@ -64,6 +64,8 @@ class Signal:
     stop_loss: float | None = None
     take_profit: float | None = None
     breakeven_at_r: float | None = None
+    partial_fraction: float | None = None
+    trail_r: float | None = None
     forced: bool = False
     regime: str | None = None      # trend / zijwaarts / chaos / neutraal
     entry_mode: str = "direct"     # direct / pullback / zijwaarts
@@ -433,6 +435,7 @@ class ChartAgent:
         sig.direction = direction
         sig.entry, sig.stop_loss, sig.take_profit = round(entry, 2), round(sl, 2), round(tp, 2)
         sig.breakeven_at_r = p.breakeven_at_r
+        sig.partial_fraction, sig.trail_r = p.partial_fraction, p.trail_r
         sig.entry_mode, sig.entry_timeout_min = entry_mode, timeout
         snapshot.update(entry_mode=entry_mode, entry=sig.entry, stop_loss=sig.stop_loss, take_profit=sig.take_profit)
         reasons.append(f"{direction} ({reg}, {entry_mode}) confluence {confluence:+.3f}, agreement {agreement:.2f}"

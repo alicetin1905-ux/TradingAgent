@@ -54,6 +54,7 @@ class Counterfactual:
         t = {"side": sig.direction, "status": "pending", "entry_price": sig.entry, "entry_limit": sig.entry,
              "initial_stop_loss": sig.stop_loss, "stop_loss": sig.stop_loss, "take_profit": sig.take_profit,
              "breakeven_at_r": sig.breakeven_at_r, "breakeven_done": 0, "partial_done": 0, "partial_pnl": 0.0,
+             "partial_fraction": sig.partial_fraction, "trail_r": sig.trail_r,
              "amount": 1.0, "remaining_amount": 1.0, "fees": 0.0, "funding": 0.0, "best_price": sig.entry,
              "entry_time": signal["ts"]}
         deadline = signal["ts"] + (sig.entry_timeout_min or self.risk.entry_timeout_minutes) * 60_000

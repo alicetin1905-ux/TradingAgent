@@ -209,6 +209,44 @@ class ReviewAgent:
             log.warning("tegenfeitelijke test mislukt: %s", e)
             return None
 
+    EXIT_STEPS = {"trail_r": 0.25, "partial_fraction": 0.15, "breakeven_at_r": 0.2}
+
+    def tune_exits(self, trade_id: int, now_ms: int) -> list[dict]:
+        """Elke `exit_tune_every` trades: trailing-afstand, deel bij eerste winstname en het niveau
+        daarvan één stap omhoog/omlaag doorrekenen. Alleen de beste variant wordt overgenomen,
+        en alleen als die minstens `test_margin_r` beter was. Eén aanpassing per ronde."""
+        if not self.learning or self.cf is None or self.rc.exit_tune_every <= 0:
+            return []
+        n_closed = len(self.storage.closed_trades())
+        if n_closed == 0 or n_closed % self.rc.exit_tune_every:
+            return []
+        sigs = self.storage.recent_closed_signals(self.rc.test_trades)
+        results, best = [], None
+        for name, step in self.EXIT_STEPS.items():
+            for delta in (step, -step):
+                cand = copy.deepcopy(self.params)
+                old, new = cand.adjust(name, delta)
+                if old == new:
+                    continue
+                try:
+                    res = self.cf.compare(sigs, self.params, cand)
+                except Exception as e:
+                    log.warning("exit-test %s mislukt: %s", name, e)
+                    continue
+                results.append({"param": name, "old": old, "new": new, **res})
+                if res["n"] >= self.rc.test_min_trades and (best is None or res["verschil_r"] > best["verschil_r"]):
+                    best = results[-1]
+        self.storage.set_kv("exit_tuning", {"ts": now_ms, "trades": n_closed, "results": results,
+                                            "gekozen": best if best and best["verschil_r"] >= self.rc.test_margin_r else None})
+        if not best or best["verschil_r"] < self.rc.test_margin_r:
+            log.info("Exits getest op %d trades: geen variant duidelijk beter", best["n"] if best else 0)
+            return []
+        setattr(self.params, best["param"], best["new"])
+        reason = f"exit_test ({best['n']} trades: {best['oud_r']:+.2f}R -> {best['nieuw_r']:+.2f}R)"
+        self.storage.add_param_change(now_ms, trade_id, best["param"], best["old"], best["new"], reason)
+        log.info("Exit aangepast: %s %s -> %s (%s)", best["param"], best["old"], best["new"], reason)
+        return [{"param": best["param"], "old": best["old"], "new": best["new"], "reason": "exit_test"}]
+
     # ------------------------------------------------------------- segmenten
     def segment_stats(self) -> dict:
         """Resultaat per segment: richting, sessie, regime, modus (trend/zijwaarts), verplicht."""
@@ -341,6 +379,7 @@ class ReviewAgent:
         if fw:
             applied.append({"param": "w_futures", "old": fw[0], "new": fw[1], "reason": "futures_accuracy"})
             self.storage.add_param_change(now_ms, trade["id"], "w_futures", fw[0], fw[1], "futures_accuracy")
+        applied += self.tune_exits(trade["id"], now_ms)
         stats = self.segment_stats()
         self.storage.set_kv("segments", stats)
         applied += self.block_segments(stats, trade["id"], now_ms)

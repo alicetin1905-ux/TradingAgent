@@ -59,7 +59,7 @@ MIGRATIONS = {
         "order_type": "TEXT", "entry_limit": "REAL", "entry_deadline": "INTEGER",
         "remaining_amount": "REAL", "partial_done": "INTEGER DEFAULT 0", "partial_price": "REAL",
         "partial_pnl": "REAL DEFAULT 0", "best_price": "REAL", "created_time": "INTEGER",
-        "entry_mode": "TEXT", "funding": "REAL DEFAULT 0",
+        "entry_mode": "TEXT", "funding": "REAL DEFAULT 0", "partial_fraction": "REAL", "trail_r": "REAL",
     },
     "reviews": {"news": "TEXT"},
 }

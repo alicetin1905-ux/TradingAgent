@@ -323,6 +323,8 @@ header{position:relative;z-index:2;display:flex;align-items:center;gap:20px;flex
       <div>
         <div class="sec" style="margin-top:0"><span>Bijsturing Chart Agent</span><b id="r-chg-n"></b></div>
         <div class="list" id="r-changes" style="max-height:220px"></div>
+        <div class="sec"><span>Exits (leerbaar)</span><b id="r-exit-t"></b></div>
+        <div class="mono" style="font-size:11px;line-height:1.6" id="r-exit"></div>
         <div class="sec"><span>Lange-termijnvisie</span><b id="r-vis-l"></b></div>
         <div class="mono" style="font-size:11px;line-height:1.6" id="r-vis"></div>
         <div class="sec"><span>Segmenten</span><b>gem. R · winrate · n</b></div>
@@ -357,7 +359,7 @@ const LABELS = {stop_te_krap:"stop te krap", verkeerde_richting:"verkeerde richt
   tegen_htf_trend:"tegen HTF-trend", te_volatiel:"te volatiel", te_laat_ingestapt:"te laat ingestapt", slechte_timing:"slechte timing",
   zijwaartse_markt:"zijwaartse markt", winst_weggegeven:"winst weggegeven", winst_drempel_terug:"drempel terug",
   tp_te_dichtbij:"TP te dichtbij", futures_accuracy:"futures-nauwkeurigheid", nieuws_tegen_trade:"nieuws tegen trade",
-  nieuws_tijdens_trade:"nieuws tijdens trade", tegen_visie:"tegen je visie", nieuws_nauwkeurigheid:"nieuws-nauwkeurigheid", segment_verliest:"segment verliest", tp_te_ver:"TP te ver", breakeven_te_vroeg:"break-even te vroeg", tf_accuracy:"timeframe-nauwkeurigheid"};
+  nieuws_tijdens_trade:"nieuws tijdens trade", tegen_visie:"tegen je visie", exit_test:"exit-test", nieuws_nauwkeurigheid:"nieuws-nauwkeurigheid", segment_verliest:"segment verliest", tp_te_ver:"TP te ver", breakeven_te_vroeg:"break-even te vroeg", tf_accuracy:"timeframe-nauwkeurigheid"};
 const lbl = c => LABELS[c] || c;
 
 /* ---------- tooltip ---------- */
@@ -594,6 +596,10 @@ function renderReview(s){
     el.addEventListener("click", () => { el.classList.toggle("open"); el.classList.contains("open") ? openReviews.add(v.id) : openReviews.delete(v.id); });
     list.appendChild(el); });
 
+  const ep = s.chart?.exit_params, et = s.exit_tuning;
+  $("r-exit-t").textContent = et ? `getest na ${et.trades} trades` : "elke 10 trades getest";
+  $("r-exit").innerHTML = ep ? `${pct(ep.partial_fraction, 0)} eruit bij +${num(ep.breakeven_at_r, 2)}R · trailing ${num(ep.trail_r, 2)}R`
+    + (et ? `<div class="muted">${et.gekozen ? `Aangepast: ${esc(et.gekozen.param)} ${num(et.gekozen.old, 2)} → ${num(et.gekozen.new, 2)} (${signed(et.gekozen.oud_r, 2)}R → ${signed(et.gekozen.nieuw_r, 2)}R)` : "Laatste test: geen variant duidelijk beter"}</div>` : "") : "—";
   const ov = s.chart?.outlook;
   $("r-vis-l").textContent = ov ? ov.label : "uit";
   $("r-vis").innerHTML = ov ? `${ov.targets.map(t => `<span class="chip" style="background:rgba(244,114,182,.08)">${esc(t.label)} ${usd(t.price, 0)}</span>`).join(" ")}

@@ -659,3 +659,48 @@ def test_macro_calendar_cache_and_retry(tmp_path, monkeypatch):
     m.refresh(later)                                           # mislukt: events blijven, retry over 30 min
     assert m.events == ev
     assert later - m._last == int(6 * 3_600_000) - MacroCalendar.RETRY_MS
+
+
+# ------------------------------------------------------- exits leren + visie
+def test_outlook_against_reduces_risk(tmp_path):
+    market = FakeMarket([(T0 - 60_000, 50_000, 50_000, 50_000, 50_000, 1)])
+    ex, *_ = mk_exec(market, tmp_path, max_leverage=10)
+    with_v, against = mk_signal("short", sl=50_500, tp=49_000), mk_signal("short", sl=50_500, tp=49_000)
+    with_v.snapshot, against.snapshot = {"visie": "mee"}, {"visie": "tegen"}
+    _, _, a1 = ex.evaluate(with_v, T0)
+    ok, reason, a2 = ex.evaluate(against, T0)
+    assert ok and "tegen je visie" in reason and a2 == pytest.approx(a1 * 0.75, rel=0.02)
+
+
+def test_trade_uses_its_own_trail_and_partial(tmp_path):
+    # 30% eruit bij +1R en trailing op 0,5R (waarden van het signaal i.p.v. de config)
+    candles = [(T0, 50_000, 50_520, 49_950, 50_500, 1),
+               (T0 + 60_000, 50_500, 50_900, 50_450, 50_850, 1),
+               (T0 + 120_000, 50_850, 50_860, 50_600, 50_620, 1)]           # trail op 50.650 geraakt
+    market = FakeMarket([(T0 - 60_000, 50_000, 50_000, 50_000, 50_000, 1)] + candles)
+    ex, st, _ = mk_exec(market, tmp_path, order_type="market", partial_tp_fraction=0.5)
+    sig = mk_signal(sl=49_500, tp=51_500)
+    sig.partial_fraction, sig.trail_r = 0.3, 0.5
+    market.clock_ms = T0
+    ex.execute(sig, None, T0)
+    market.clock_ms = T0 + 180_000
+    closed = ex.manage(market.clock_ms)
+    assert closed["exit_reason"] == "trailing_stop" and closed["exit_price"] == pytest.approx(50_650, rel=1e-4)
+    part = int(closed["amount"] * 0.3 * 10_000) / 10_000                     # naar beneden op 0,0001 BTC
+    assert closed["remaining_amount"] == pytest.approx(closed["amount"] - part, abs=1e-6)
+
+
+def test_tune_exits_adopts_better_variant(tmp_path):
+    class FakeCF:
+        def compare(self, sigs, old, new):
+            better = new.trail_r > old.trail_r            # wijdere trailing stop was beter geweest
+            return {"n": 10, "oud_r": 1.0, "nieuw_r": 2.0 if better else 0.5, "verschil_r": 1.0 if better else -0.5}
+    st = Storage(":memory:")
+    for i in range(10):
+        st.add_trade({"side": "long", "status": "closed", "entry_time": T0 + i, "exit_time": T0 + i + 1,
+                      "pnl": 1.0, "pnl_r": 0.1, "entry_price": 1, "amount": 1})
+    params = StrategyParams()
+    ra = ReviewAgent(params, tmp_path / "p.json", None, st, lookahead_ms=0, counterfactual=FakeCF())
+    out = ra.tune_exits(10, T0)
+    assert out and out[0]["param"] == "trail_r" and params.trail_r == pytest.approx(1.25)
+    assert st.get_kv("exit_tuning")["gekozen"]["param"] == "trail_r"

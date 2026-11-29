@@ -39,6 +39,7 @@ risk:                          # parameters van de Execution Agent (worden NIET 
   trail_r: 1.0                  # meeschuivende stop op 1R van de beste prijs
   limit_reprices: 1             # directe limit-order niet gevuld: 1x opnieuw op actuele prijs
   max_weekly_loss_usd: 300      # weekverlieslimiet (maandag 00:00 UTC); 0 = uit
+  outlook_against_factor: 0.75  # trade tegen je lange-termijnvisie in: 75% van het risico (1.0 = uit)
   quality_sizing: true          # sterk signaal = vol risico, randgeval = 60%
   min_quality_factor: 0.6
   funding_interval_hours: 8     # OKX: funding om 00:00, 08:00, 16:00 UTC
@@ -55,6 +56,7 @@ review:
   test_changes: true            # aanpassing eerst doorrekenen op de laatste trades
   test_trades: 20
   test_margin_r: 0.25           # alleen doorvoeren als hij minstens 0,25R beter was
+  exit_tune_every: 10           # elke 10 trades trailing stop / eerste winstname doorrekenen
   segment_min_trades: 15        # combinatie (bijv. short in de Aziatische sessie) met >= 15 trades ...
   segment_block_avg_r: -0.25    # ... en gemiddeld <= -0,25R wordt geblokkeerd ...
   segment_block_days: 14        # ... voor 14 dagen
