@@ -64,9 +64,18 @@ class ExecutionAgent:
         return round(pct, 3), f"verliesreeks {streak}, drawdown {dd:.1f}%"
 
     # --------------------------------------------------------- risk gate
+    def _stored_peak(self) -> float | None:
+        """Opgeslagen piek-equity; vervalt als capital_usd in de config veranderd is."""
+        peak = self.storage.get_kv("peak_equity")
+        cap = self.storage.get_kv("peak_capital")
+        if peak is None or (cap is not None and float(cap) != self.risk.capital_usd):
+            return None
+        return float(peak)
+
     def _update_peak(self, balance: float) -> float:
-        peak = max(float(self.storage.get_kv("peak_equity") or balance), balance)
+        peak = max(self._stored_peak() or balance, balance)
         self.storage.set_kv("peak_equity", peak)
+        self.storage.set_kv("peak_capital", self.risk.capital_usd)
         return peak
 
     def evaluate(self, sig: Signal, now_ms: int, risk_factor: float = 1.0) -> tuple[bool, str, float]:
@@ -121,6 +130,36 @@ class ExecutionAgent:
             return False, f"positie te klein ({amount} BTC) voor deze balans/stop", 0.0
         return True, (f"ok: {amount} BTC, risico {risk_amount:.2f} ({pct * risk_factor:.2f}% van "
                       f"{balance:.2f}; {why}), R:R {rr:.2f}"), amount
+
+    # ------------------------------------------------------------- status
+    def state(self, now_ms: int, price: float | None = None) -> dict:
+        """Momentopname voor het dashboard."""
+        r = self.risk
+        eq = self.equity()
+        peak = max(self._stored_peak() or eq, eq)
+        pct, why = self.risk_pct(eq, peak)
+        day_pnl = self.storage.realized_pnl_since(day_start_ms(now_ms))
+        day_limit = r.max_daily_loss_usd if r.max_daily_loss_usd > 0 else (eq - day_pnl) * r.max_daily_loss_pct / 100
+        open_t = self.storage.open_trade()
+        pos = None
+        if open_t:
+            sgn = 1 if open_t["side"] == "long" else -1
+            upnl = sgn * ((price or open_t["entry_price"]) - open_t["entry_price"]) * open_t["amount"]
+            pos = {k: open_t[k] for k in ("id", "side", "entry_time", "entry_price", "amount", "stop_loss",
+                                          "initial_stop_loss", "take_profit", "breakeven_done", "risk_amount")}
+            pos.update(unrealized_pnl=round(upnl - (open_t["fees"] or 0), 2),
+                       unrealized_r=round((upnl - (open_t["fees"] or 0)) / open_t["risk_amount"], 2)
+                       if open_t["risk_amount"] else 0.0)
+        return {
+            "ts": now_ms, "mode": self.mode, "price": price, "capital": r.capital_usd,
+            "equity": round(eq, 2), "peak": round(peak, 2),
+            "drawdown_pct": round((peak - eq) / peak * 100, 2) if peak else 0.0,
+            "max_drawdown_pct": r.max_drawdown_pct, "risk_pct": pct,
+            "risk_usd": round(eq * pct / 100, 2), "risk_reason": why,
+            "day_pnl": round(day_pnl, 2), "day_limit": round(day_limit, 2),
+            "max_leverage": r.max_leverage, "halted": bool(self.storage.get_kv("halted")),
+            "position": pos,
+        }
 
     # ----------------------------------------------------------- execute
     def execute(self, sig: Signal, signal_id: int, now_ms: int, risk_factor: float = 1.0) -> dict | None:

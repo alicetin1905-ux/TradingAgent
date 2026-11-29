@@ -126,6 +126,16 @@ def test_adaptive_risk_after_losing_streak(tmp_path):
     assert ex.risk_pct(2_000, 2_000)[0] == pytest.approx(2.5)   # winst -> weer vol risico
 
 
+def test_peak_resets_when_capital_changes(tmp_path):
+    market = FakeMarket([(T0 - 60_000, 50_000, 50_000, 50_000, 50_000, 1)])
+    ex, st, cfg = mk_exec(market, tmp_path)
+    st.set_kv("peak_equity", 10_000.0)          # piek van een oude config met $10.000
+    st.set_kv("peak_capital", 10_000.0)
+    ok, reason, _ = ex.evaluate(mk_signal(), T0)
+    assert ok, reason                            # geen onterechte kill switch
+    assert ex.state(T0)["drawdown_pct"] == 0.0
+
+
 # ----------------------------------------------------------- paper broker
 def _run_trade(tmp_path, candles, sig):
     market = FakeMarket([(T0 - 60_000, 50_000, 50_000, 50_000, 50_000, 1)] + candles)
@@ -226,3 +236,21 @@ def test_backtest_respects_daily_quota(randomwalk, tmp_path):
     # nooit twee posities tegelijk
     for a, b in zip(res["trades"], res["trades"][1:]):
         assert b["entry_time"] >= a["exit_time"]
+
+
+# --------------------------------------------------------------- dashboard
+def test_dashboard_state(tmp_path):
+    from tradingagent.dashboard.server import build_state
+
+    cfg = Config(data_dir=str(tmp_path))
+    st = Storage(tmp_path / "d.db")
+    st.add_trade({"side": "long", "status": "closed", "entry_time": T0, "exit_time": T0 + 60_000,
+                  "entry_price": 50_000, "exit_price": 50_500, "amount": 0.1, "pnl": 48.0, "pnl_r": 1.9,
+                  "exit_reason": "take_profit"})
+    st.set_kv("chart_state", {"direction": "none", "confluence": 0.1})
+    st.set_kv("heartbeat", T0)
+    s = build_state(cfg, tmp_path / "d.db")
+    assert s["review"]["stats"]["trades"] == 1 and s["review"]["stats"]["winrate"] == 1.0
+    assert s["equity_curve"][-1][1] == pytest.approx(2_048.0)
+    assert s["chart"]["confluence"] == 0.1 and s["meta"]["heartbeat"] == T0
+    assert "error" in build_state(cfg, tmp_path / "bestaat_niet.db")

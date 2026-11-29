@@ -39,6 +39,7 @@ python -m tradingagent backtest --days 30      # historische test met exact deze
 python -m tradingagent run --logfile bot.log   # continu draaien (standaard: paper trading)
 python -m tradingagent report                  # resultaten, reviews en parameterwijzigingen
 python -m tradingagent reset-killswitch        # na max drawdown handmatig weer vrijgeven
+python -m tradingagent dashboard               # live dashboard op http://localhost:8050
 ```
 
 Voorbeeld van `analyze`:
@@ -52,6 +53,38 @@ Voorbeeld van `analyze`:
 Confluence -0.347  agreement 0.75  -> NONE
 Redenen: confluence -0.347 onder drempel 0.35
 ```
+
+### Live dashboard
+
+```bash
+python -m tradingagent run --dashboard         # bot + dashboard in één keer
+python -m tradingagent dashboard               # alleen het dashboard (bot draait al apart)
+python -m tradingagent backtest --days 30 --save data/backtest.db
+python -m tradingagent dashboard --db data/backtest.db   # een backtest bekijken
+```
+
+Open daarna **http://localhost:8050**. Je ziet drie verbonden tegels die elke 4 seconden verversen:
+
+- **Chart Agent**:
+  - een meter met de confluence-score (−1 short … +1 long) en de instapdrempel;
+  - per timeframe een score-balk, het gewicht en de RSI (beweeg je muis erover voor details);
+  - de huidige beslissing met de reden.
+- **Execution Agent**:
+  - de equity met een curve, het risico van de volgende trade, het dagverlies tegenover de limiet van $150, en de drawdown tegenover de kill switch;
+  - het aantal trades vandaag (1–3);
+  - de open positie met live PnL en een balk van SL naar TP.
+- **Review Agent**:
+  - winrate, PnL, profit factor en gemiddelde R;
+  - een balk per trade;
+  - de reviews met hun diagnose (klik voor details);
+  - de lijst met bijsturingen van de Chart Agent.
+
+De lijnen tussen de tegels lichten op als er echt iets gebeurt:
+- een nieuw signaal of een nieuwe trade (Chart → Execution);
+- een gesloten trade (Execution → Review);
+- een parameteraanpassing (Review → Chart).
+
+Het dashboard leest alleen; het kan niets aan de bot veranderen. Het luistert standaard alleen op je eigen computer. Met `--host 0.0.0.0` open je het ook op je telefoon via je wifi (`http://<ip-van-je-pc>:8050`). Doe dat alleen op je eigen netwerk.
 
 ### Van paper naar echt geld: stap voor stap
 

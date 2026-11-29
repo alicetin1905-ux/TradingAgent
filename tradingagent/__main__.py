@@ -4,6 +4,7 @@
   python -m tradingagent run                  de agents continu laten draaien
   python -m tradingagent backtest --days 30   historische test met dezelfde agents
   python -m tradingagent report               resultaten, reviews en parameterwijzigingen
+  python -m tradingagent dashboard            live dashboard op http://localhost:8050
   python -m tradingagent reset-killswitch     kill switch na max drawdown handmatig vrijgeven
 """
 from __future__ import annotations
@@ -54,6 +55,12 @@ def cmd_run(cfg, args):
         sys.exit("LIVE modus handelt met echt geld. Start opnieuw met --i-understand-live-risk "
                  "als je dat echt wilt (test eerst met mode: paper en testnet).")
     orch = build(cfg)
+    orch.publish = True
+    if args.dashboard:
+        import threading
+
+        from .dashboard.server import serve
+        threading.Thread(target=serve, args=(cfg, cfg.db_path, args.host, args.port), daemon=True).start()
     log.info("Gestart: exchange=%s symbol=%s mode=%s", cfg.exchange.id, cfg.exchange.symbol, cfg.exchange.mode)
     stop = {"flag": False}
     signal.signal(signal.SIGINT, lambda *_: stop.update(flag=True))
@@ -79,7 +86,8 @@ def cmd_backtest(cfg, args):
     print(f"Historie downloaden ({args.days} dagen, alle 8 timeframes)...")
     data = download_history(make_exchange(cfg.exchange), cfg.exchange.symbol, start, end)
     print("Backtest draaien...")
-    res = run_backtest(cfg, data, start, end, step_minutes=args.step, learn=not args.no_learn)
+    res = run_backtest(cfg, data, start, end, step_minutes=args.step, learn=not args.no_learn,
+                       storage_path=args.save)
     print(json.dumps(res["stats"], indent=2))
     print("\nTrades per dag:", res["trades_per_day"])
     for t in res["trades"]:
@@ -88,6 +96,12 @@ def cmd_backtest(cfg, args):
     print(f"\nParameterwijzigingen door Review Agent: {len(res['param_changes'])}")
     for c in res["param_changes"][-25:]:
         print(f"  trade #{c['trade_id']}: {c['param']} {c['old']} -> {c['new']} ({c['reason']})")
+
+
+def cmd_dashboard(cfg, args):
+    from .dashboard.server import serve
+
+    serve(cfg, args.db or cfg.db_path, args.host, args.port)
 
 
 def cmd_report(cfg, args):
@@ -128,17 +142,25 @@ def main(argv=None):
     r = sub.add_parser("run")
     r.add_argument("--i-understand-live-risk", action="store_true")
     r.add_argument("--logfile", default=None)
+    r.add_argument("--dashboard", action="store_true", help="start ook het dashboard")
+    r.add_argument("--host", default="127.0.0.1")
+    r.add_argument("--port", type=int, default=8050)
     b = sub.add_parser("backtest")
     b.add_argument("--days", type=int, default=14)
     b.add_argument("--step", type=int, default=5, help="minuten tussen beslismomenten")
     b.add_argument("--no-learn", action="store_true", help="Review Agent past niets aan")
+    b.add_argument("--save", default=None, help="sla de backtest op in deze database (voor het dashboard)")
+    d = sub.add_parser("dashboard")
+    d.add_argument("--db", default=None, help="andere database, bijv. data/backtest.db")
+    d.add_argument("--host", default="127.0.0.1", help="0.0.0.0 = ook bereikbaar vanaf je telefoon in je netwerk")
+    d.add_argument("--port", type=int, default=8050)
     sub.add_parser("report")
     sub.add_parser("reset-killswitch")
     args = ap.parse_args(argv)
     _setup_logging(args.verbose, getattr(args, "logfile", None))
     cfg = load_config(args.config)
     {"analyze": cmd_analyze, "run": cmd_run, "backtest": cmd_backtest,
-     "report": cmd_report, "reset-killswitch": cmd_reset}[args.cmd](cfg, args)
+     "report": cmd_report, "reset-killswitch": cmd_reset, "dashboard": cmd_dashboard}[args.cmd](cfg, args)
 
 
 if __name__ == "__main__":
