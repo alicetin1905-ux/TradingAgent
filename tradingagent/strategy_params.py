@@ -110,6 +110,16 @@ class StrategyParams:
     use_liquidity: bool = True
     liq_strong: float = 0.15            # cluster met >= 15% van alle liquidaties binnen +-8% = groot
     liq_sweep_atr: float = 1.5          # groot cluster binnen 1,5 ATR tegen de richting -> sweep-entry
+    # momentum-uitbraak: snelle beweging op 5m-1h + net gebroken niveau, ook als 1D/1W ertegen staan
+    momentum_enabled: bool = False
+    mom_min_score: float = 0.30         # gemiddelde score 5m/15m/30m/1h minstens zo sterk (en alle 4 dezelfde kant)
+    mom_max_4h_against: float = 0.35    # 4h mag hooguit zo sterk tegen de richting in staan
+    mom_max_rsi: float = 80.0           # RSI(15m) niet extremer dan dit
+    mom_min_vol: float = 1.1            # volume(15m) minstens 1,1x het gemiddelde
+    mom_break_atr: float = 1.0          # niveau gebroken binnen 1 ATR(1h) achter de prijs
+    mom_sl_atr: float = 1.2             # stop zonder niveau: 1,2 x ATR(15m)
+    mom_rr: float = 2.0                 # doel = 2R
+    mom_risk_factor: float = 0.5        # halve positie (lagere zekerheid dan een trend-trade)
     # door de Review Agent tijdelijk geblokkeerde segmenten {segment: tot-timestamp-ms}
     blocked_segments: dict = field(default_factory=dict)
     version: int = 1

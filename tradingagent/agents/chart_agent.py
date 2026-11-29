@@ -70,6 +70,7 @@ class Signal:
     regime: str | None = None      # trend / zijwaarts / chaos / neutraal
     entry_mode: str = "direct"     # direct / pullback / zijwaarts
     entry_timeout_min: int | None = None
+    risk_factor: float = 1.0       # < 1 = kleinere positie (bv. momentum-uitbraak)
     reasons: list[str] = field(default_factory=list)
     snapshot: dict = field(default_factory=dict)
 
@@ -310,6 +311,7 @@ class ChartAgent:
         atr5 = snap["5m"]["atr_pct"]
         if atr5 is not None and atr5 > p.max_entry_atr_pct_5m:
             reasons.append(f"volatiliteit ATR(5m) {atr5:.2f}% te hoog")
+        hard = len(reasons)
         if mode == "trend":
             if abs(confluence) < thr:
                 reasons.append(f"confluence {confluence:+.3f} onder drempel {thr:.2f}")
@@ -330,6 +332,15 @@ class ChartAgent:
         else:
             if "1d" in snap and snap["1d"]["trend"] * sgn <= -0.99:
                 reasons.append("zijwaarts signaal tegen een sterke dagtrend in")
+        # ---- momentum-uitbraak: trend-setup afgewezen, maar 5m-1h trekken hard + net gebroken niveau
+        mom = None
+        if mode == "trend" and reasons and not hard and p.momentum_enabled and not last_call:
+            mom = self._momentum(snap, scores, snapshot, price, p)
+            if mom:
+                direction, sgn, mode = mom["direction"], mom["sgn"], "momentum"
+                snapshot["momentum"] = {**mom, "trend_afgewezen": list(reasons)}
+                del reasons[:]
+                snapshot["mode"] = mode
         from ..outlook import alignment, outlook_view
         view = outlook_view(self.outlook_targets, now_ms, price, self.outlook_horizon) if self.outlook_targets else None
         if view:
@@ -345,6 +356,8 @@ class ChartAgent:
         entry, entry_mode, timeout = price, "direct", None
         if mode == "zijwaarts":
             entry_mode = "zijwaarts"
+        elif mode == "momentum":
+            entry_mode = "momentum"
         elif p.pullback_enabled and not last_call:
             ema = snap["15m"].get("ema20")
             if ema is not None and atr15:
@@ -374,7 +387,13 @@ class ChartAgent:
                     break
 
         # ---- stop
-        if mode == "zijwaarts":
+        if mode == "momentum":
+            lvp = mom.get("level_price")
+            sl = (lvp - sgn * 0.3 * atr15) if lvp is not None else entry - sgn * p.mom_sl_atr * atr15
+            d = abs(entry - sl)
+            if d < 0.8 * atr15 or d > 2.5 * atr15:    # te krap of te ruim: standaardafstand
+                sl = entry - sgn * p.mom_sl_atr * atr15
+        elif mode == "zijwaarts":
             ext = snap["15m"]["swing_high"] if sgn < 0 else snap["15m"]["swing_low"]
             sl = (ext if ext is not None else entry) - sgn * 0.3 * atr15
             if abs(entry - sl) < atr15:
@@ -386,7 +405,7 @@ class ChartAgent:
             if swing is not None and sgn * (entry - swing) > 0 and abs(entry - swing) < 2 * sl_dist:
                 sl = min(sl, swing - 0.1 * atr15) if sgn > 0 else max(sl, swing + 0.1 * atr15)
         # ---- liquidatieclusters (2): cluster tussen entry en stop -> stop er voorbij (max 1,6x risico)
-        for c in strong:
+        for c in (strong if mode != "momentum" else []):
             if c["side"] != against or sgn * (entry - c["price"]) <= 0:
                 continue
             if sgn * (sl - c["price"]) >= -0.3 * atr15:       # cluster ligt binnen of vlak bij de stop
@@ -400,6 +419,8 @@ class ChartAgent:
         if mode == "zijwaarts":
             mid = snap["15m"].get("bb_mid") or entry + sgn * 1.5 * risk
             tp = mid if sgn * (mid - entry) > 0 else entry + sgn * 1.5 * risk
+        elif mode == "momentum":
+            tp = entry + sgn * p.mom_rr * risk
         else:
             tp = entry + sgn * p.reward_risk * risk
 
@@ -409,7 +430,7 @@ class ChartAgent:
             for L in snapshot.get("levels", []):
                 d = sgn * (L["price"] - entry)
                 major = L.get("kind") != "rond" and not L["name"].startswith("rond")   # ronde getallen: alleen voor de stop
-                if major and 0 < d < p.level_min_r * risk and mode == "trend":
+                if major and 0 < d < p.level_min_r * risk and mode in ("trend", "momentum"):
                     reasons.append(f"{L['name']} ({L['price']:,.0f}) ligt vlak voor de entry")
                     return sig
                 if major and 0 < d and sgn * (tp - L["price"]) > 0 and d >= p.level_min_r * risk:
@@ -437,10 +458,42 @@ class ChartAgent:
         sig.breakeven_at_r = p.breakeven_at_r
         sig.partial_fraction, sig.trail_r = p.partial_fraction, p.trail_r
         sig.entry_mode, sig.entry_timeout_min = entry_mode, timeout
+        if mode == "momentum":
+            sig.risk_factor = p.mom_risk_factor
         snapshot.update(entry_mode=entry_mode, entry=sig.entry, stop_loss=sig.stop_loss, take_profit=sig.take_profit)
         reasons.append(f"{direction} ({reg}, {entry_mode}) confluence {confluence:+.3f}, agreement {agreement:.2f}"
                        + (f"; {', '.join(lv + liq_adj)}" if lv or liq_adj else ""))
         return sig
+
+    # -------------------------------------------------- momentum-uitbraak
+    @staticmethod
+    def _momentum(snap: dict, scores: dict, snapshot: dict, price: float, p: StrategyParams) -> dict | None:
+        ltf = [tf for tf in ("5m", "15m", "30m", "1h") if tf in scores]
+        if len(ltf) < 4:
+            return None
+        avg = float(np.mean([scores[tf] for tf in ltf]))
+        sgn = 1 if avg > 0 else -1
+        if abs(avg) < p.mom_min_score or not all(scores[tf] * sgn > 0.1 for tf in ltf):
+            return None
+        if scores.get("4h", 0) * sgn < -p.mom_max_4h_against:
+            return None
+        r15 = snap["15m"].get("rsi")
+        if r15 is not None and ((sgn > 0 and r15 > p.mom_max_rsi) or (sgn < 0 and r15 < 100 - p.mom_max_rsi)):
+            return None
+        vol = snap["15m"].get("vol_ratio")
+        if vol is not None and vol < p.mom_min_vol:
+            return None
+        atr1h = snap["1h"].get("atr") or 0
+        broken = [L for L in snapshot.get("levels", [])
+                  if L.get("kind") != "rond" and 0 < sgn * (price - L["price"]) <= p.mom_break_atr * atr1h]
+        swing = snap["1h"].get("swing_high") if sgn > 0 else snap["1h"].get("swing_low")
+        swing_break = swing is not None and sgn * (price - swing) > 0
+        if not broken and not swing_break:
+            return None
+        lv = min(broken, key=lambda L: abs(price - L["price"])) if broken else None
+        return {"direction": "long" if sgn > 0 else "short", "sgn": sgn, "ltf_score": round(avg, 3),
+                "level": lv["name"] if lv else "nieuw 20-uurs " + ("hoog" if sgn > 0 else "laag"),
+                "level_price": lv["price"] if lv else None}
 
     # -------------------------------------------------------- segmenten
     @staticmethod

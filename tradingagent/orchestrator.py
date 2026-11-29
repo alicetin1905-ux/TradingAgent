@@ -170,7 +170,8 @@ class Orchestrator:
         if not sig.actionable:
             return result
 
-        ok, reason, _ = self.execution.evaluate(sig, now_ms, 0.5 if forced else 1.0)
+        factor = (0.5 if forced else 1.0) * (sig.risk_factor or 1.0)
+        ok, reason, _ = self.execution.evaluate(sig, now_ms, factor)
         sig_id = self.storage.add_signal(sig.to_dict(), "executed" if ok else "rejected", reason)
         try:
             self.annotator.signal(now_ms, sig, ok, reason)
@@ -178,7 +179,7 @@ class Orchestrator:
             log.exception("aantekening signaal mislukt")
         if ok:
             # last call: market-order zodat het dagminimum niet strandt op een ongevulde limit-order
-            trade = self.execution.execute(sig, sig_id, now_ms, risk_factor=0.5 if forced else 1.0,
+            trade = self.execution.execute(sig, sig_id, now_ms, risk_factor=factor,
                                            force_market=q["last_call"])
             result["opened"] = trade["id"] if trade else None
         else:
