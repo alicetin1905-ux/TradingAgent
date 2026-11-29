@@ -29,6 +29,7 @@ def mk_signal(direction="long", entry=50_000.0, sl=49_500.0, tp=51_000.0, ts=0, 
 
 def mk_exec(market, tmp_path, **risk):
     cfg = Config(data_dir=str(tmp_path))
+    risk = {"quality_sizing": False, "limit_reprices": 0, **risk}
     for k, v in risk.items():
         setattr(cfg.risk, k, v)
     cfg.risk.slippage_pct = 0.0
@@ -388,3 +389,256 @@ def test_chart_agent_blends_news(uptrend):
     bear = agent.analyze(frames, end, threshold=0.05, relaxed=True,
                          news={"score": -0.5, "count": 4, "bullish": 0, "bearish": 4, "neutraal": 0}).confluence
     assert bear < base
+
+
+# ------------------------------------------------------- execution extra's
+def test_quality_sizing_scales_risk(tmp_path):
+    market = FakeMarket([(T0 - 60_000, 50_000, 50_000, 50_000, 50_000, 1)])
+    ex, *_ = mk_exec(market, tmp_path, quality_sizing=True, max_leverage=10)
+    _, _, strong = ex.evaluate(mk_signal(conf=0.7), T0)
+    _, _, weak = ex.evaluate(mk_signal(conf=0.2), T0)
+    assert weak == pytest.approx(strong * 0.6, rel=0.02)
+
+
+def test_weekly_loss_limit(tmp_path):
+    market = FakeMarket([(T0 - 60_000, 50_000, 50_000, 50_000, 50_000, 1)])
+    ex, st, _ = mk_exec(market, tmp_path, max_daily_loss_usd=1000, max_weekly_loss_usd=100)
+    from tradingagent.agents.execution_agent import week_start_ms
+    st.add_trade({"side": "long", "status": "closed", "entry_time": week_start_ms(T0) + 1000,
+                  "exit_time": week_start_ms(T0) + 2000, "pnl": -100.0, "entry_price": 1, "amount": 1})
+    ok, reason, _ = ex.evaluate(mk_signal(), T0)
+    assert not ok and "weekverlies" in reason
+
+
+def test_funding_charged_every_8_hours(tmp_path):
+    t0 = (T0 // 28_800_000 + 1) * 28_800_000 - 120_000        # 2 min voor een funding-moment
+    candles = [(t0 + i * 60_000, 50_000, 50_050, 49_950, 50_000, 1) for i in range(4)]
+    market = FakeMarket([(t0 - 60_000, 50_000, 50_000, 50_000, 50_000, 1)] + candles)
+    market.fut = {"funding": pd.DataFrame({"ts": [t0 - 3_600_000], "value": [0.001]})}
+    ex, st, _ = mk_exec(market, tmp_path, order_type="market", partial_tp_fraction=0.0, expensive_funding_pct=0)
+    market.clock_ms = t0
+    trade = ex.execute(mk_signal(), None, t0)
+    market.clock_ms = t0 + 4 * 60_000
+    ex.manage(market.clock_ms)
+    t = st.get_trade(trade["id"])
+    assert t["funding"] == pytest.approx(0.001 * t["amount"] * 50_000, rel=1e-3)   # long betaalt
+
+
+def test_expensive_funding_blocks_entry(tmp_path):
+    t0 = (T0 // 28_800_000 + 1) * 28_800_000 - 5 * 60_000       # 5 min voor funding
+    market = FakeMarket([(t0 - 60_000, 50_000, 50_000, 50_000, 50_000, 1)])
+    market.fut = {"funding": pd.DataFrame({"ts": [t0 - 3_600_000], "value": [0.0008]})}
+    ex, *_ = mk_exec(market, tmp_path)
+    ok, reason, _ = ex.evaluate(mk_signal(), t0)
+    assert not ok and "dure funding" in reason
+    ok, _, _ = ex.evaluate(mk_signal("short", sl=50_500, tp=49_000), t0)       # short ontvangt
+    assert ok
+
+
+def test_unfilled_direct_limit_is_repriced_once(tmp_path):
+    # koers loopt langzaam weg: nooit terug tot de limit-prijs
+    candles = [(T0 + i * 60_000, 50_010 + 20 * i, 50_030 + 20 * i, 50_011 + 20 * i, 50_030 + 20 * i, 1)
+               for i in range(14)]
+    market = FakeMarket([(T0 - 60_000, 50_000, 50_000, 50_000, 50_000, 1)] + candles)
+    ex, st, _ = mk_exec(market, tmp_path, limit_reprices=1)
+    market.clock_ms = T0
+    trade = ex.execute(mk_signal(), None, T0)
+    market.clock_ms = T0 + 6 * 60_000
+    ex.manage(market.clock_ms)
+    t = st.get_trade(trade["id"])
+    assert t["status"] == "pending" and t["order_ids"]["reprices"] == 1 and t["entry_limit"] != 50_000
+    assert t["stop_loss"] - t["entry_limit"] == pytest.approx(49_500 - 50_000)   # zelfde R
+    market.clock_ms = T0 + 13 * 60_000
+    ex.manage(market.clock_ms)
+    assert st.get_trade(trade["id"])["status"] == "cancelled"                    # maar één keer
+
+
+def test_reconcile_paper_is_noop(tmp_path):
+    market = FakeMarket([(T0 - 60_000, 50_000, 50_000, 50_000, 50_000, 1)])
+    ex, *_ = mk_exec(market, tmp_path)
+    assert ex.reconcile(T0) == []
+
+
+# ------------------------------------------------------- chart agent extra's
+def mk_snapshot(agent, price=50_000.0, trend=1.0, adx1h=30.0, rank=0.5, pctb15=0.6, rsi15=55.0,
+                ema20_15=49_900.0, atr15=100.0, levels=None, bb_mid15=None, swing_low=None, swing_high=None):
+    tfs = {}
+    for tf in ["1m", "5m", "15m", "30m", "1h", "4h", "1d", "1w"]:
+        tfs[tf] = {"trend": trend, "momentum": 0.6 * trend, "meanrev": 0.0, "vol_ratio": None, "close": price,
+                   "rsi": 50 + 5 * trend, "adx": 25.0, "atr": atr15, "atr_pct": 0.1, "atr_rank": 0.5,
+                   "swing_high": swing_high, "swing_low": swing_low, "ema20": price, "bb_mid": price,
+                   "bb_pctb": 0.5, "bb_width": 2.0}
+    tfs["1h"].update(adx=adx1h, atr_rank=rank)
+    tfs["4h"].update(adx=adx1h)
+    tfs["15m"].update(ema20=ema20_15, bb_pctb=pctb15, rsi=rsi15, bb_mid=bb_mid15 or price)
+    snap = {"timeframes": tfs, "price": price, "levels": levels or []}
+    snap["regime"] = agent.regime(tfs)
+    return snap
+
+
+def test_regime_detection():
+    a = ChartAgent(StrategyParams())
+    assert mk_snapshot(a, adx1h=30)["regime"]["name"] == "trend"
+    assert mk_snapshot(a, adx1h=12, trend=0.0)["regime"]["name"] == "zijwaarts"
+    assert mk_snapshot(a, rank=0.98)["regime"]["name"] == "chaos"
+    sig = a.decide(mk_snapshot(a, rank=0.98), T0)
+    assert not sig.actionable and any("chaos" in r for r in sig.reasons)
+
+
+def test_pullback_entry_in_trend():
+    a = ChartAgent(StrategyParams())
+    sig = a.decide(mk_snapshot(a), T0)
+    assert sig.actionable and sig.direction == "long"
+    assert sig.entry_mode == "pullback" and sig.entry == pytest.approx(49_910)      # EMA20 + 0,1 ATR
+    assert sig.entry_timeout_min == 30 and sig.stop_loss < sig.entry < sig.take_profit
+
+
+def test_range_mode_trades_back_to_middle():
+    a = ChartAgent(StrategyParams())
+    sig = a.decide(mk_snapshot(a, adx1h=12, trend=0.0, pctb15=0.97, rsi15=66, bb_mid15=49_700,
+                               swing_high=50_150), T0)
+    assert sig.regime == "zijwaarts" and sig.direction == "short" and sig.entry_mode == "zijwaarts"
+    assert sig.take_profit == pytest.approx(49_700) and sig.stop_loss > 50_150
+
+
+def test_levels_block_and_cap_target():
+    p = StrategyParams()
+    p.pullback_enabled = False
+    a = ChartAgent(p)
+    near = a.decide(mk_snapshot(a, levels=[{"name": "high gisteren", "price": 50_050}]), T0)
+    assert not near.actionable and any("vlak voor" in r for r in near.reasons)
+    far = a.decide(mk_snapshot(a, levels=[{"name": "weekopening", "price": 50_300}]), T0)
+    assert far.actionable and far.take_profit == pytest.approx(50_290)              # net vóór het niveau
+    rond = a.decide(mk_snapshot(a, levels=[{"name": "rond 50.000", "price": 50_050, "kind": "rond"}]), T0)
+    assert rond.actionable                                                          # rond getal blokkeert niet
+
+
+def test_macro_blackout_and_blocked_segment():
+    a = ChartAgent(StrategyParams())
+    snap = mk_snapshot(a)
+    snap["blackout"] = {"title": "CPI m/m", "when": "over 20 min"}
+    assert any("macro" in r for r in a.decide(snap, T0).reasons)
+    a.params.blocked_segments = {"richting:long": T0 + 86_400_000}
+    sig = a.decide(mk_snapshot(a), T0)
+    assert not sig.actionable and any("geblokkeerd" in r for r in sig.reasons)
+
+
+def test_macro_calendar_parse_and_window():
+    from tradingagent.config import MacroConfig
+    from tradingagent.macro import MacroCalendar, parse_events
+    raw = b'[{"title":"CPI m/m","country":"USD","date":"2026-12-10T08:30:00-05:00","impact":"High"},' \
+          b'{"title":"Retail","country":"EUR","date":"2026-12-10T10:00:00+01:00","impact":"High"}]'
+    ev = parse_events(raw, ["USD"], ["High"])
+    assert len(ev) == 1 and ev[0]["title"] == "CPI m/m"
+    m = MacroCalendar(MacroConfig())
+    m.events = ev
+    assert m.blackout(ev[0]["ts"] - 30 * 60_000)["title"] == "CPI m/m"
+    assert m.blackout(ev[0]["ts"] - 90 * 60_000) is None
+
+
+# ------------------------------------------------------- review agent extra's
+def test_counterfactual_prefers_wider_stop():
+    from tradingagent.agents.counterfactual import Counterfactual
+    p = StrategyParams()
+    p.pullback_enabled = False
+    a = ChartAgent(p)
+    snap = mk_snapshot(a)
+    candles = [(T0 + 60_000, 50_000, 50_010, 49_790, 49_800, 1)]                       # raakt stop 1,8 ATR
+    candles += [(T0 + i * 60_000, 49_800 + 30 * i, 49_840 + 30 * i, 49_790 + 30 * i, 49_830 + 30 * i, 1)
+                for i in range(2, 40)]                                                  # daarna omhoog
+    market = FakeMarket([(T0, 50_000, 50_000, 50_000, 50_000, 1)] + candles)
+    market.clock_ms = T0 + 41 * 60_000
+    cf = Counterfactual(a, market, Config().risk)
+    signal = {"ts": T0 + 60_000, "forced": 0, "snapshot": snap}
+    wider = StrategyParams()
+    wider.pullback_enabled = False
+    wider.sl_atr_mult = 2.5
+    res = cf.compare([signal], p, wider)
+    assert res["n"] == 1 and res["oud_r"] < -0.9 and res["nieuw_r"] > 0
+
+
+def test_segment_stats_and_blocking(tmp_path):
+    st = Storage(":memory:")
+    asia = T0 - T0 % 86_400_000 + 2 * 3_600_000
+    for i in range(15):
+        sid = st.add_signal({"ts": asia, "direction": "short", "snapshot": {"regime": {"name": "trend"},
+                                                                              "mode": "trend"}}, "executed", "")
+        st.add_trade({"signal_id": sid, "side": "short", "status": "closed", "entry_time": asia + i,
+                      "exit_time": asia + i + 1, "pnl": -30.0, "pnl_r": -0.8, "entry_price": 1, "amount": 1})
+    params = StrategyParams()
+    ra = ReviewAgent(params, tmp_path / "p.json", None, st, lookahead_ms=0)
+    stats = ra.segment_stats()
+    assert stats["short+azie"]["n"] == 15 and stats["short+azie"]["avg_r"] == pytest.approx(-0.8)
+    ra.block_segments(stats, 1, T0)
+    assert params.blocked_segments["short+azie"] > T0
+    assert "richting:short" not in params.blocked_segments      # nooit een hele richting
+
+
+# ------------------------------------------------------- liquidatieclusters
+def test_liquidation_map_model():
+    from tradingagent.liquidity import estimate_liquidation_map
+    hours = 30
+    ts = [T0 - T0 % 3_600_000 - (hours - i) * 3_600_000 for i in range(hours)]
+    h1 = pd.DataFrame({"ts": ts, "open": 50_000.0, "high": 50_100.0, "low": 49_900.0, "close": 50_050.0})
+    oi = pd.DataFrame({"ts": ts, "value": [1000.0] * 10 + [2000.0] * 20})       # +1000 BTC op uur 10
+    m = estimate_liquidation_map(h1, oi, ts[-1] + 3_600_000, 50_000.0, window_pct=12)
+    longs = [c for c in m["clusters"] if c["side"] == "long"]
+    shorts = [c for c in m["clusters"] if c["side"] == "short"]
+    # 10x long-liquidatie rond 50.017 x (1 - 0,1 + 0,005) = ~45.265; short rond ~54.769
+    assert any(abs(c["price"] - 45_265) < 200 for c in longs)
+    assert any(abs(c["price"] - 54_769) < 200 for c in shorts)
+    # koers zakt daarna tot 45.000: die long-liquidaties zijn weg
+    h1b = pd.concat([h1, pd.DataFrame({"ts": [ts[-1] + 3_600_000], "open": [50_000.0], "high": [50_000.0],
+                                        "low": [45_000.0], "close": [49_000.0]})])
+    oib = pd.concat([oi, pd.DataFrame({"ts": [ts[-1] + 3_600_000], "value": [2000.0]})])
+    m2 = estimate_liquidation_map(h1b, oib, ts[-1] + 7_200_000, 49_000.0, window_pct=12)
+    assert not any(abs(c["price"] - 45_265) < 200 and c["side"] == "long" for c in m2["clusters"])
+
+
+def test_liquidity_adjusts_entry_stop_and_target():
+    p = StrategyParams()
+    p.pullback_enabled = False
+    p.use_levels = False
+    a = ChartAgent(p)
+    base = a.decide(mk_snapshot(a), T0)                                    # entry 50.000, SL 49.820
+    snap = mk_snapshot(a)
+    snap["liquidity"] = {"clusters": [
+        {"price": 50_330.0, "side": "short", "strength": 0.3},            # boven: doel ervoor
+        {"price": 49_850.0, "side": "long", "strength": 0.25}]}           # onder, binnen 1,5 ATR: sweep
+    sig = a.decide(snap, T0)
+    assert sig.entry_mode == "sweep" and sig.entry == pytest.approx(49_840)
+    assert sig.take_profit == pytest.approx(50_320) and sig.take_profit != base.take_profit
+    snap2 = mk_snapshot(a)
+    snap2["liquidity"] = {"clusters": [{"price": 49_800.0, "side": "long", "strength": 0.25}]}
+    a.params.liq_sweep_atr = 0.5                                           # geen sweep, wel stop-bescherming
+    sig2 = a.decide(snap2, T0)
+    assert sig2.stop_loss == pytest.approx(49_770) and sig2.stop_loss < base.stop_loss
+
+
+# ------------------------------------------------------- lange-termijnvisie
+def test_outlook_view_and_alignment():
+    from tradingagent.outlook import alignment, outlook_view
+    targets = [{"date": "2027-02-18", "price": 75_000, "label": "18-02-2027"}]
+    now = int(pd.Timestamp("2026-11-29", tz="UTC").timestamp() * 1000)
+    bull = outlook_view(targets, now, 58_800)
+    assert bull["label"] == "sterk bullish" and bull["next_target"] == 75_000
+    assert alignment(bull, "short") == "tegen" and alignment(bull, "long") == "mee"
+    assert outlook_view(targets, now, 90_000)["score"] < 0
+    assert outlook_view(targets, int(pd.Timestamp("2027-03-01", tz="UTC").timestamp() * 1000), 70_000) is None
+
+
+def test_review_notes_trade_against_outlook(tmp_path):
+    candles = [(T0, 50_000, 50_520, 49_990, 50_500, 1)] + \
+              [(T0 + i * 60_000, 50_500, 50_520, 50_400, 50_450, 1) for i in range(1, 30)]
+    market = FakeMarket([(T0 - 60_000, 50_000, 50_000, 50_000, 50_000, 1)] + candles)
+    market.clock_ms = T0 + 40 * 60_000
+    st = Storage(":memory:")
+    ra = ReviewAgent(StrategyParams(), tmp_path / "p.json", market, st, lookahead_ms=35 * 60_000)
+    ra.outlook_targets = [{"date": "2024-06-01", "price": 100_000, "label": "juni 2024"}]   # T0 = nov 2023
+    tid = st.add_trade({"side": "short", "status": "closed", "entry_time": T0, "entry_price": 50_000, "amount": 0.1,
+                        "initial_stop_loss": 50_500, "stop_loss": 50_500, "take_profit": 49_000,
+                        "exit_time": T0 + 60_000, "exit_price": 50_500, "exit_reason": "stop_loss",
+                        "pnl": -52.0, "pnl_r": -1.04, "risk_amount": 50})
+    res = ra.review(st.get_trade(tid), market.clock_ms)
+    assert res["metrics"]["visie"]["trade"] == "tegen"
+    assert "tegen_visie" in [d["code"] for d in res["diagnoses"]]

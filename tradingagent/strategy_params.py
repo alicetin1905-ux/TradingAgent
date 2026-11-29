@@ -33,6 +33,15 @@ BOUNDS: dict[str, tuple[float, float]] = {
     "w_futures": (0.0, 0.40),
     "funding_extreme": (0.0001, 0.0010),
     "w_news": (0.0, 0.30),
+    "trend_adx": (15.0, 35.0),
+    "range_adx": (10.0, 25.0),
+    "chaos_atr_pctile": (0.80, 0.995),
+    "range_band": (0.70, 1.05),
+    "pullback_atr": (0.0, 1.0),
+    "pullback_max_atr": (0.3, 2.0),
+    "level_min_r": (0.5, 2.0),
+    "liq_strong": (0.05, 0.40),
+    "liq_sweep_atr": (0.5, 3.0),
 }
 TF_WEIGHT_BOUNDS = (0.02, 0.40)
 
@@ -79,6 +88,26 @@ class StrategyParams:
     w_futures: float = 0.05             # aandeel van funding/OI/long-short in de confluence (start klein)
     funding_extreme: float = 0.0003     # funding (per 8u) die als 'overvol' telt (0,03%)
     w_news: float = 0.05                # aandeel van het nieuws-sentiment in de confluence (start klein)
+    # marktregime
+    trend_adx: float = 22.0             # ADX(1h) vanaf hier = trend
+    range_adx: float = 18.0             # ADX(1h) onder dit = zijwaarts
+    chaos_atr_pctile: float = 0.95      # volatiliteit (1h) in de hoogste 5% van 200 uur = chaos
+    range_enabled: bool = True          # in een zijwaartse markt terug naar het midden handelen
+    range_band: float = 0.90            # %B(15m) >= dit = bovenkant band (<= 1-dit = onderkant)
+    # instappen op een terugval
+    pullback_enabled: bool = True
+    pullback_atr: float = 0.3           # ver voorbij EMA20: wacht op een terugval van 0,3 x ATR(15m)
+    pullback_max_atr: float = 1.0       # binnen 1 ATR van EMA20(15m): limit net bij de EMA
+    pullback_timeout_minutes: int = 30  # zo lang mag een terugval-order wachten
+    # prijsniveaus
+    use_levels: bool = True
+    level_min_r: float = 0.5            # dag-/weekniveau binnen 0,5R voor de entry = geen trade; verder = doel ervoor
+    # geschatte liquidatieclusters
+    use_liquidity: bool = True
+    liq_strong: float = 0.15            # cluster met >= 15% van alle liquidaties binnen +-8% = groot
+    liq_sweep_atr: float = 1.5          # groot cluster binnen 1,5 ATR tegen de richting -> sweep-entry
+    # door de Review Agent tijdelijk geblokkeerde segmenten {segment: tot-timestamp-ms}
+    blocked_segments: dict = field(default_factory=dict)
     version: int = 1
 
     # ------------------------------------------------------------------ io

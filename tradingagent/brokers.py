@@ -62,10 +62,16 @@ class Broker:
     def balance(self) -> float: ...
     def round_amount(self, amount: float) -> float: ...
     def place_entry(self, side: str, amount: float, entry: float, sl: float, tp: float,
-                    trade_stub: dict, now_ms: int, order_type: str | None = None) -> dict: ...
+                    trade_stub: dict, now_ms: int, order_type: str | None = None,
+                    timeout_min: int | None = None) -> dict: ...
     def poll(self, trade: dict, now_ms: int) -> dict: ...
     def close(self, trade: dict, now_ms: int, reason: str) -> dict: ...
     def apply_pnl(self, pnl: float) -> None: ...
+    def funding_rate(self, now_ms: int) -> float | None: ...
+    def last_price(self, now_ms: int) -> float: ...
+    def reprice(self, trade: dict, now_ms: int, timeout_min: int) -> dict | None: ...
+    def cancel_entry(self, trade: dict) -> None: ...
+    def reconcile(self, trade: dict | None, now_ms: int) -> dict: ...
 
 
 # ======================================================================= paper
@@ -103,14 +109,30 @@ class PaperBroker(Broker):
         return price * amount * (self.risk.maker_fee_pct if maker else self.risk.taker_fee_pct) / 100
 
     # --------------------------------------------------------------- entry
-    def place_entry(self, side, amount, entry, sl, tp, trade_stub, now_ms, order_type=None):
+    def place_entry(self, side, amount, entry, sl, tp, trade_stub, now_ms, order_type=None, timeout_min=None):
         if (order_type or self.risk.order_type) == "market":
             price = self._taker_fill(self.market.last_price(now_ms), side, opening=True)
             return {"status": "open", "price": price, "amount": amount, "fee": self._fee(price, amount, False),
                     "time": now_ms, "order_ids": {"checked_until": now_ms}}
         return {"status": "pending", "limit": entry, "amount": amount, "fee": 0.0,
-                "deadline": now_ms + self.risk.entry_timeout_minutes * 60_000,
+                "deadline": now_ms + (timeout_min or self.risk.entry_timeout_minutes) * 60_000,
                 "order_ids": {"checked_until": now_ms}}
+
+    def funding_rate(self, now_ms):
+        return self.market.funding_rate_at(now_ms)
+
+    def last_price(self, now_ms):
+        return self.market.last_price(now_ms)
+
+    def reprice(self, trade, now_ms, timeout_min):
+        return {"limit": self.market.last_price(now_ms), "deadline": now_ms + timeout_min * 60_000,
+                "order_ids": {**trade["order_ids"], "checked_until": now_ms}}
+
+    def cancel_entry(self, trade):
+        pass
+
+    def reconcile(self, trade, now_ms):
+        return {}   # paper: de 1m-replay in poll() haalt gemiste tijd vanzelf in
 
     # ---------------------------------------------------------------- poll
     def poll(self, trade, now_ms):
@@ -183,7 +205,14 @@ class PaperBroker(Broker):
                 ((c.high >= trig) if long else (c.low <= trig)):
             t["stop_loss"], t["breakeven_done"] = breakeven_price(t, self.risk.taker_fee_pct), 1
             upd.update(stop_loss=t["stop_loss"], breakeven_done=1)
-        # 5. meeschuivende stop na de eerste winstname
+        # 5. funding-betaling (elke 8 uur): long betaalt bij positieve funding, short ontvangt
+        step = int(self.risk.funding_interval_hours * 3_600_000)
+        if end % step == 0:
+            rate = self.market.funding_rate_at(end)
+            if rate:
+                cost = s * rate * remaining * c.close
+                t["funding"] = upd["funding"] = round((t.get("funding") or 0) + cost, 6)
+        # 6. meeschuivende stop na de eerste winstname
         best = t.get("best_price") or t["entry_price"]
         best = max(best, c.high) if long else min(best, c.low)
         t["best_price"] = upd["best_price"] = best
@@ -304,7 +333,77 @@ class CcxtBroker(Broker):
         return ids
 
     # ------------------------------------------------------------- orders
-    def place_entry(self, side, amount, entry, sl, tp, trade_stub, now_ms, order_type=None):
+    def funding_rate(self, now_ms):
+        c = getattr(self, "_funding_cache", None)
+        if c and now_ms - c[0] < 300_000:
+            return c[1]
+        try:
+            rate = self.ex.fetch_funding_rate(self.symbol).get("fundingRate")
+        except Exception:
+            return c[1] if c else None
+        self._funding_cache = (now_ms, rate)
+        return rate
+
+    def last_price(self, now_ms):
+        return float(self.ex.fetch_ticker(self.symbol)["last"])
+
+    def _post_only_price(self, side: str, entry: float | None) -> float:
+        t = self.ex.fetch_ticker(self.symbol)
+        best = float((t.get("bid") if side == "long" else t.get("ask")) or t["last"])
+        if entry is not None and ((side == "long" and entry < best) or (side == "short" and entry > best)):
+            return self._px(entry)      # terugval-entry: wachten op een betere prijs
+        return self._px(best)
+
+    def reprice(self, trade, now_ms, timeout_min):
+        ids = dict(trade["order_ids"])
+        contracts = ids.get("contracts_req") or self._contracts(trade["amount"])
+        price = self._post_only_price(trade["side"], None)
+        try:
+            order = self.ex.create_order(self.symbol, "limit", "buy" if trade["side"] == "long" else "sell",
+                                         contracts, price, {"postOnly": True})
+        except Exception as e:
+            log.warning("herprijzen mislukt: %s", e)
+            return None
+        ids.update(entry=str(order["id"]), contracts_req=contracts)
+        return {"limit": price, "deadline": now_ms + timeout_min * 60_000, "order_ids": ids}
+
+    def cancel_entry(self, trade):
+        self._cancel((trade.get("order_ids") or {}).get("entry"))
+
+    def reconcile(self, trade, now_ms):
+        """Database vs exchange. Herstelt een ontbrekende stop en adopteert een onbekende positie."""
+        notes: list[str] = []
+        pos = next((p for p in self.ex.fetch_positions([self.symbol])
+                    if p.get("symbol") == self.symbol and abs(float(p.get("contracts") or 0)) > 0), None)
+        if trade is None:
+            if pos is None:
+                return {}
+            side = "long" if (pos.get("side") or "long") == "long" else "short"
+            contracts = abs(float(pos["contracts"]))
+            entry = float(pos.get("entryPrice") or self.last_price(now_ms))
+            s = 1 if side == "long" else -1
+            sl = entry * (1 - s * self.risk.max_sl_distance_pct / 100)
+            tp = entry * (1 + s * 2 * self.risk.max_sl_distance_pct / 100)
+            ids = {"contracts": contracts, "sl": self._stop(side, contracts, sl)}
+            return {"adopt": {"side": side, "entry_price": entry, "amount": contracts * self.contract_size,
+                              "stop_loss": self._px(sl), "take_profit": self._px(tp), "order_ids": ids}}
+        if trade["status"] != "open" or pos is None:
+            return {}      # pending of offline gesloten: poll() handelt dat af
+        ids = dict(trade["order_ids"])
+        open_ids = set()
+        for params in ({"stop": True, "trigger": True}, {}):
+            try:
+                open_ids |= {str(o["id"]) for o in self.ex.fetch_open_orders(self.symbol, params=params)}
+            except Exception as e:
+                log.debug("fetch_open_orders %s: %s", params, e)
+        if ids.get("sl") not in open_ids:
+            contracts = abs(float(pos["contracts"]))
+            ids["sl"] = self._stop(trade["side"], contracts, trade["stop_loss"])
+            ids["contracts"] = contracts
+            notes.append(f"stop-loss van trade #{trade['id']} ontbrak en is opnieuw geplaatst op {trade['stop_loss']:.2f}")
+        return {"notes": notes, "order_ids": ids} if notes else {}
+
+    def place_entry(self, side, amount, entry, sl, tp, trade_stub, now_ms, order_type=None, timeout_min=None):
         contracts = self._contracts(amount)
         open_side = "buy" if side == "long" else "sell"
         if (order_type or self.risk.order_type) == "market":
@@ -321,11 +420,10 @@ class CcxtBroker(Broker):
             fee = float((order.get("fee") or {}).get("cost") or price * filled * self.contract_size * self.risk.taker_fee_pct / 100)
             return {"status": "open", "price": price, "amount": filled * self.contract_size, "fee": fee,
                     "time": now_ms, "order_ids": ids}
-        t = self.ex.fetch_ticker(self.symbol)
-        price = self._px(float((t.get("bid") if side == "long" else t.get("ask")) or t["last"]))
+        price = self._post_only_price(side, entry)
         order = self.ex.create_order(self.symbol, "limit", open_side, contracts, price, {"postOnly": True})
         return {"status": "pending", "limit": price, "amount": contracts * self.contract_size, "fee": 0.0,
-                "deadline": now_ms + self.risk.entry_timeout_minutes * 60_000,
+                "deadline": now_ms + (timeout_min or self.risk.entry_timeout_minutes) * 60_000,
                 "order_ids": {"entry": str(order["id"]), "contracts_req": contracts}}
 
     def poll(self, trade, now_ms):
@@ -428,7 +526,13 @@ class CcxtBroker(Broker):
             reason = "trailing_stop"
         else:
             reason = "breakeven" if trade["breakeven_done"] else "stop_loss"
-        return {"price": price, "time": ts, "reason": reason, "fee": fee}
+        funding = None
+        try:   # echte funding-betalingen tijdens de trade (positief bedrag = ontvangen)
+            hist = self.ex.fetch_funding_history(self.symbol, since=trade["entry_time"])
+            funding = -sum(float(h.get("amount") or 0) for h in hist if h.get("timestamp", 0) <= ts)
+        except Exception as e:
+            log.debug("funding history: %s", e)
+        return {"price": price, "time": ts, "reason": reason, "fee": fee, "funding": funding}
 
     def close(self, trade, now_ms, reason):
         ids = trade["order_ids"]

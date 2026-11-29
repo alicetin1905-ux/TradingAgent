@@ -33,6 +33,7 @@ class Orchestrator:
         self._last_status = None
         self.publish = False      # live: status voor het dashboard wegschrijven
         self.news = None          # NewsService (alleen live; historisch nieuws bestaat niet via RSS)
+        self.macro = None         # MacroCalendar (alleen live)
         self._last_sig = None
 
     def quota_state(self, now_ms: int) -> dict:
@@ -63,8 +64,10 @@ class Orchestrator:
         """Schrijft de actuele toestand van de drie agents weg voor het dashboard."""
         price = self.market.last_price(now_ms)
         if sig is None:   # Chart Agent blijft ook analyseren als er een positie open staat
-            sig = self.chart.analyze(self.market.frames(now_ms), now_ms, price, futures=self._futures(now_ms),
-                                     news=self._news(now_ms))
+            frames = self.market.frames(now_ms)
+            sig = self.chart.analyze(frames, now_ms, price, futures=self._futures(now_ms),
+                                     news=self._news(now_ms), blackout=self._blackout(now_ms),
+                                     liquidity=self._liquidity(now_ms, frames, price))
         snap = sig.snapshot
         self.storage.set_kv("chart_state", {
             "ts": now_ms, "price": price, "direction": sig.direction, "confluence": sig.confluence,
@@ -74,10 +77,32 @@ class Orchestrator:
             "weights": self.chart.params.tf_weights, "params_version": self.chart.params.version,
             "min_agreement": self.chart.params.min_agreement, "futures": snap.get("futures"),
             "w_futures": self.chart.params.w_futures, "news": self._news(now_ms), "w_news": self.chart.params.w_news,
+            "regime": snap.get("regime"), "levels": snap.get("levels"), "mode": snap.get("mode"),
+            "liquidity": snap.get("liquidity"), "liq_adjustments": snap.get("liq_adjustments"),
+            "outlook": snap.get("outlook"), "visie": snap.get("visie"),
+            "entry_mode": sig.entry_mode, "level_adjustments": snap.get("level_adjustments"),
+            "macro": {"blackout": self._blackout(now_ms),
+                      "upcoming": self.macro.upcoming(now_ms) if self.macro else []},
+            "blocked_segments": {k: v for k, v in (self.chart.params.blocked_segments or {}).items() if v > now_ms},
         })
         self.storage.set_kv("execution_state", self.execution.state(now_ms, price))
         self.storage.set_kv("quota_state", self.quota_state(now_ms))
         self.storage.set_kv("heartbeat", now_ms)
+
+    def _liquidity(self, now_ms: int, frames: dict, price: float) -> dict | None:
+        if not self.cfg.exchange.use_liquidity:
+            return None
+        try:
+            return self.market.liquidation_map(now_ms, price, frames.get("1h"))
+        except Exception as e:
+            log.warning("liquidatieclusters niet beschikbaar: %s", e)
+            return None
+
+    def _blackout(self, now_ms: int) -> dict | None:
+        if self.macro is None:
+            return None
+        self.macro.refresh(now_ms)
+        return self.macro.blackout(now_ms)
 
     def _news(self, now_ms: int) -> dict | None:
         if self.news is None:
@@ -119,7 +144,9 @@ class Orchestrator:
         p = self.chart.params
         sig = self.chart.analyze(frames, now_ms, price,
                                  threshold=p.fallback_threshold if forced else None, relaxed=forced,
-                                 last_call=q["last_call"], futures=self._futures(now_ms), news=self._news(now_ms))
+                                 last_call=q["last_call"], futures=self._futures(now_ms), news=self._news(now_ms),
+                                 blackout=self._blackout(now_ms), forced=forced,
+                                 liquidity=self._liquidity(now_ms, frames, price))
         sig.forced = forced
         self._last_sig = sig
         result["signal"] = {"direction": sig.direction, "confluence": sig.confluence,

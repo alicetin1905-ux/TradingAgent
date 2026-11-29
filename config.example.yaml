@@ -6,6 +6,7 @@ exchange:
   mode: paper              # paper -> testnet -> live  (in deze volgorde testen!)
   candles_per_timeframe: 300
   use_futures_data: true   # funding rate, open interest en long/short-verhouding meewegen
+  use_liquidity: true      # geschatte liquidatieclusters gebruiken voor entry, stop en doel
 
 schedule:
   loop_seconds: 60
@@ -36,9 +37,43 @@ risk:                          # parameters van de Execution Agent (worden NIET 
   entry_timeout_minutes: 5      # limit-order niet gevuld na 5 min -> annuleren
   partial_tp_fraction: 0.5      # helft eruit bij +1R, stop naar break-even, rest trailing (0 = uit)
   trail_r: 1.0                  # meeschuivende stop op 1R van de beste prijs
+  limit_reprices: 1             # directe limit-order niet gevuld: 1x opnieuw op actuele prijs
+  max_weekly_loss_usd: 300      # weekverlieslimiet (maandag 00:00 UTC); 0 = uit
+  quality_sizing: true          # sterk signaal = vol risico, randgeval = 60%
+  min_quality_factor: 0.6
+  funding_interval_hours: 8     # OKX: funding om 00:00, 08:00, 16:00 UTC
+  expensive_funding_pct: 0.03   # duurder dan dit tegen je richting: geen entry vlak ervoor
+  funding_avoid_minutes: 15
   max_hold_hours: 24            # zolang de eerste winstname niet gehaald is
   runner_max_hold_hours: 72     # harde limiet voor het restant
   margin_mode: isolated
+
+review:
+  learning: true                # false = alleen analyseren, niets aanpassen
+  min_occurrences: 3            # diagnose moet 3x voorkomen ...
+  window: 10                    # ... in de laatste 10 trades
+  test_changes: true            # aanpassing eerst doorrekenen op de laatste trades
+  test_trades: 20
+  test_margin_r: 0.25           # alleen doorvoeren als hij minstens 0,25R beter was
+  segment_min_trades: 15        # combinatie (bijv. short in de Aziatische sessie) met >= 15 trades ...
+  segment_block_avg_r: -0.25    # ... en gemiddeld <= -0,25R wordt geblokkeerd ...
+  segment_block_days: 14        # ... voor 14 dagen
+
+outlook:                        # jouw lange-termijnvisie: in het achterhoofd van de Review Agent
+  enabled: true
+  targets:
+    - {date: "2027-02-18", price: 75000, label: "18-02-2027"}
+    - {date: "2028-04-15", price: 125000, label: "april 2028"}
+    - {date: "2029-08-15", price: 180000, label: "Q3 2029"}
+
+macro:
+  enabled: true                 # geen nieuwe trades rond FOMC/CPI/banencijfers
+  before_minutes: 60
+  after_minutes: 60
+
+news:
+  enabled: true
+  use_claude: true              # koppen laten labelen door Claude als llm.enabled aan staat
 
 llm:
   enabled: false               # true + ANTHROPIC_API_KEY = Claude schrijft een verliesanalyse
