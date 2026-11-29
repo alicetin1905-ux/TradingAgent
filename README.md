@@ -86,6 +86,29 @@ De lijnen tussen de tegels lichten op als er echt iets gebeurt:
 
 Het dashboard leest alleen; het kan niets aan de bot veranderen. Het luistert standaard alleen op je eigen computer. Met `--host 0.0.0.0` open je het ook op je telefoon via je wifi (`http://<ip-van-je-pc>:8050`). Doe dat alleen op je eigen netwerk.
 
+### 24/7 op een Mac (bijv. Mac mini)
+
+```bash
+cd ~
+git clone https://github.com/alicetin1905-ux/TradingAgent.git
+cd TradingAgent
+./scripts/install_macos.sh              # of: ./scripts/install_macos.sh ~/Downloads  (handelsgeschiedenis overnemen)
+```
+
+Het script doet het volgende:
+- het controleert of je Python 3.10 of nieuwer hebt (anders: `brew install python@3.12`);
+- het maakt een virtuele omgeving, installeert de pakketten, kopieert `config.example.yaml` naar `config.yaml` en draait de tests;
+- het installeert de bot als **launchd-dienst**. Die start bij het inloggen, herstart zichzelf na een crash en houdt de Mac wakker zolang de bot draait (`caffeinate -s`).
+
+Daarna:
+- **Dashboard:** http://localhost:8050
+- **Logboek:** `tail -f data/bot.log`
+- **Stoppen:** `./scripts/install_macos.sh --stop`
+- **Verwijderen:** `./scripts/install_macos.sh --uninstall`
+- **Bijwerken:** `git pull`, en daarna het script opnieuw draaien.
+
+Zet in Systeeminstellingen → Energie "Start automatisch na stroomstoring" aan, en zet automatisch inloggen aan, zodat de bot na een stroomstoring vanzelf terugkomt.
+
 ### Van paper naar echt geld: stap voor stap
 
 1. **`mode: paper`**: gesimuleerde orders op live koersen. Geen API-sleutels nodig. Laat dit minstens een paar weken draaien.
