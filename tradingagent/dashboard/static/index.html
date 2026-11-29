@@ -194,7 +194,13 @@ header{position:relative;z-index:2;display:flex;align-items:center;gap:20px;flex
 }
 /* ---------- BTC-grafiek met aantekeningen ---------- */
 .pchart{display:block;width:100%;height:92px;border-radius:10px;background:rgba(255,255,255,.02);border:1px solid rgba(255,255,255,.05);overflow:visible}
-.pchart.big{height:420px}
+body.focus .pchart, .pchart.mid{height:200px}
+.openchart{font-family:var(--mono);font-size:9.5px;letter-spacing:.14em;color:var(--chart);text-decoration:none;opacity:.8}
+.openchart:hover{opacity:1;text-decoration:underline}
+.tvbtn{display:inline-flex;align-items:center;gap:8px;font-family:var(--mono);font-size:11px;letter-spacing:.14em;text-transform:uppercase;
+  text-decoration:none;color:var(--chart);padding:8px 13px;border-radius:9px;border:1px solid rgba(34,211,238,.45);
+  background:rgba(34,211,238,.08);box-shadow:0 0 18px -6px var(--chart)}
+.tvbtn:hover{background:rgba(34,211,238,.16)}
 .pchart .ax{font-family:var(--mono);font-size:9.5px;fill:var(--muted)}
 .pchart .lvl{font-family:var(--mono);font-size:9px;letter-spacing:.06em}
 .pchart .mk{cursor:default}
@@ -213,7 +219,7 @@ header{position:relative;z-index:2;display:flex;align-items:center;gap:20px;flex
 .note .no{width:20px;height:20px;border-radius:50%;display:grid;place-items:center;font-size:10px;font-weight:700;color:#04060c}
 .note .t,.note .k{color:var(--muted);font-size:10.5px}
 .note .k{text-transform:uppercase;letter-spacing:.1em;font-size:9.5px}
-@media (max-width:860px){ .pchart.big{height:300px} .note{grid-template-columns:22px 1fr;gap:4px 8px} .note .k{display:none} .note .x{grid-column:1 / span 2} }
+@media (max-width:860px){ .pchart{height:150px} .note{grid-template-columns:22px 1fr;gap:4px 8px} .note .k{display:none} .note .x{grid-column:1 / span 2} }
 
 /* ---------- compact overzicht (desktop) + detailpagina per agent ---------- */
 .cmp{display:none}
@@ -273,6 +279,8 @@ body.focus .list{max-height:none!important}
   </div>
   <span class="badge" id="h-mode" style="color:var(--warn)">—</span>
   <div class="spacer"></div>
+  <a class="tvbtn" href="chart.html" title="TradingView-achtige BTC-grafiek met de aantekeningen van de Chart Agent">
+    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 19V5M4 19h16"/><path d="M8 15V9M12 17V7M16 13V8M20 11V6"/></svg>BTC Chart</a>
   <div class="hstat"><span class="k">BTC prijs</span><span class="v" id="h-price">—</span></div>
   <div class="hstat"><span class="k">Equity</span><span class="v" id="h-eq">—</span></div>
   <div class="hstat"><span class="k" id="h-tzl">Tijd</span><span class="v" id="h-clock">—</span></div>
@@ -329,11 +337,9 @@ body.focus .list{max-height:none!important}
     <div class="sec cmp"><span>Timeframes</span><b>score</b></div>
     <div class="tfmini cmp" id="c-tfmini"></div>
     <div class="sec"><span>BTC-grafiek · aantekeningen Chart Agent</span>
-      <b class="cmp">15m · laatste 5</b>
-      <span class="tabs xtra" id="c-tabs"><button data-tf="15m" class="on">15m</button><button data-tf="1h">1u</button><button data-tf="4h">4u</button></span></div>
-    <svg class="pchart cmp" id="c-mini"></svg>
+      <a class="openchart" href="chart.html" data-nav>volledige chart ↗</a></div>
+    <svg class="pchart" id="c-mini"></svg>
     <div class="note1 cmp" id="c-note1"></div>
-    <svg class="pchart big xtra" id="c-big"></svg>
     <div class="notes xtra" id="c-notes"></div>
     <div class="sec xtra"><span>Timeframes</span><b>score · gewicht · RSI</b></div>
     <div class="tfgrid xtra" id="c-tfs"></div>
@@ -822,22 +828,16 @@ function renderLinks(s){
 }
 
 /* ---------- BTC-grafiek met aantekeningen ---------- */
-let CH_TF = "15m";
 const TFMS = {"15m": 900e3, "1h": 3600e3, "4h": 14400e3};
 const NOTE_COL = {long: "#34d399", short: "#fb7185"};
 const KIND_LBL = {signaal: "signaal", regime: "regime", momentum: "momentum", niveau: "niveau", rsi: "RSI",
                   liquiditeit: "liquiditeit", macro: "macro"};
 const noteCol = n => NOTE_COL[n.dir] || (n.kind === "macro" ? "#fbbf24" : "#a78bfa");
-document.querySelectorAll("#c-tabs button").forEach(b => b.addEventListener("click", ev => {
-  ev.stopPropagation(); CH_TF = b.dataset.tf;
-  document.querySelectorAll("#c-tabs button").forEach(x => x.classList.toggle("on", x === b));
-  if (lastState?.chart) renderPriceCharts(lastState.chart, lastState.execution);
-}));
 function renderPriceCharts(c, e){
   const notes = (c.notes || []).slice(-5).reverse();   // nieuwste = 1
   const cs = c.candles || {};
-  drawPrice($("c-mini"), (cs["15m"] || []).slice(-64), "15m", notes, c, e, true);
-  drawPrice($("c-big"), cs[CH_TF] || [], CH_TF, notes, c, e, false);
+  const focus = document.body.classList.contains("focus");
+  drawPrice($("c-mini"), (cs["15m"] || []).slice(focus ? -96 : -64), "15m", notes, c, e, !focus);
   const n1 = notes[0];
   $("c-note1").innerHTML = n1 ? `<span style="color:${noteCol(n1)}">●1</span> ${esc(tm(n1.ts).slice(0,5))} · ${esc(n1.text)}`
                               : "Nog geen aantekeningen: de Chart Agent schrijft er een bij zodra er iets gebeurt";
@@ -955,6 +955,7 @@ function applyFocus(){
 function overview(){ if (location.hash) history.pushState(null, "", location.pathname + location.search); applyFocus(); }
 document.querySelectorAll(".tile").forEach(t => t.addEventListener("click", ev => {
   if (ev.target.closest("[data-back]")){ ev.stopPropagation(); overview(); return; }
+  if (ev.target.closest("[data-nav]")) return;   // gewone link (bv. naar de volledige chart)
   if (document.body.classList.contains("focus") || !DESKTOP.matches) return;
   location.hash = t.id.slice(2);
 }));

@@ -821,3 +821,19 @@ def test_candle_series_adds_forming_candle():
     out = candle_series({"15m": m15, "1m": m1}, 3.5, 1_900_000)
     assert len(out["15m"]) == 3
     assert out["15m"][-1] == [1_800_000, 3.1, 3.6, 2.9, 3.5]
+
+
+def test_dashboard_serves_tradingview_chart(tmp_path):
+    import threading, urllib.request
+    from http.server import ThreadingHTTPServer
+    from tradingagent.dashboard.server import make_handler
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(Config(data_dir=str(tmp_path)), tmp_path / "x.db"))
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{httpd.server_address[1]}"
+    try:
+        html = urllib.request.urlopen(base + "/chart.html").read().decode()
+        assert "vendor/lightweight-charts.js" in html and "api/state" in html
+        js = urllib.request.urlopen(base + "/vendor/lightweight-charts.js")
+        assert js.headers["Content-Type"] == "application/javascript" and b"Lightweight Charts" in js.read(400)
+    finally:
+        httpd.shutdown()

@@ -97,6 +97,17 @@ leest schrijft de Chart Agent korte aantekeningen op de grafiek:
 
 Alleen de laatste 5 blijven staan: nummer 1 is de nieuwste, en bij een nieuwe aantekening valt de oudste weg.
 
+**Volledige chart (TradingView-stijl):** klik op **BTC Chart** rechtsboven, of open `/chart.html`.
+- Live candles van OKX via websocket. Lukt dat niet, dan haalt de pagina ze elke 3 seconden op.
+- Timeframes 1m, 5m, 15m, 1u, 4u, 1D en 1W.
+- Zoomen met scroll of knijpen, en naar links slepen voor meer historie.
+- Een crosshair met OHLC, plus EMA 20/50 en volume.
+- De aantekeningen van de Chart Agent als genummerde pijlen.
+- Lijnen voor dag high/low, weekopening, liquidatieclusters en entry/SL/TP.
+- Klik op een aantekening en de grafiek springt ernaartoe.
+
+Gebouwd met TradingView Lightweight Charts™ (Apache 2.0, meegeleverd in `static/vendor`).
+
 **Als app opslaan:** het dashboard heeft een eigen icoon en manifest.
 - In Safari op de Mac: **Archief → Voeg toe aan Dock**. Het opent dan als losse app, zonder adresbalk.
 - In Chrome: het installeer-icoon in de adresbalk.
