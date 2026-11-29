@@ -1,0 +1,446 @@
+<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BTC Chart · TradingAgent</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/svg+xml" href="icon.svg">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="theme-color" content="#04060c">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="TradingAgent">
+<!-- TradingView Lightweight Charts™ (Apache 2.0), zie vendor/LICENSE-lightweight-charts.txt -->
+<script src="vendor/lightweight-charts.js"></script>
+<style>
+:root{
+  --bg:#04060c; --panel:rgba(10,16,32,.78); --line:rgba(120,160,255,.14);
+  --text:#dbe6ff; --muted:#7c8bb0; --dim:#4a5678;
+  --chart:#22d3ee; --exec:#a78bfa; --review:#f472b6;
+  --long:#34d399; --short:#fb7185; --warn:#fbbf24;
+  --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+  --sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--text);font-family:var(--sans);-webkit-font-smoothing:antialiased}
+body{height:100vh;display:flex;flex-direction:column;overflow:hidden;
+  background:radial-gradient(1200px 600px at 10% -10%,rgba(34,211,238,.08),transparent 60%),
+             radial-gradient(900px 600px at 100% 0%,rgba(167,139,250,.08),transparent 60%),var(--bg)}
+button{font:inherit}
+a{color:inherit}
+
+/* ---------- topbalk ---------- */
+.top{display:flex;align-items:center;gap:18px;flex-wrap:wrap;padding:12px 18px;border-bottom:1px solid var(--line);
+  background:linear-gradient(180deg,rgba(7,11,22,.95),rgba(7,11,22,.6))}
+.back{display:inline-flex;align-items:center;gap:8px;text-decoration:none;font-family:var(--mono);font-size:11px;letter-spacing:.14em;
+  text-transform:uppercase;color:var(--muted);padding:7px 11px;border-radius:8px;border:1px solid rgba(255,255,255,.1);background:rgba(255,255,255,.03)}
+.back:hover{color:var(--chart);border-color:rgba(34,211,238,.5)}
+.sym{display:flex;flex-direction:column;gap:2px}
+.sym b{font-size:15px;letter-spacing:.08em}
+.sym small{font-family:var(--mono);font-size:10px;letter-spacing:.14em;color:var(--muted)}
+.px{font-family:var(--mono);font-variant-numeric:tabular-nums;display:flex;align-items:baseline;gap:10px}
+.px .v{font-size:22px;font-weight:700;transition:color .3s}
+.px .d{font-size:12px}
+.up{color:var(--long)} .down{color:var(--short)}
+.grp{display:inline-flex;gap:3px;padding:3px;border-radius:9px;background:rgba(255,255,255,.03);border:1px solid rgba(255,255,255,.07)}
+.grp button{font-family:var(--mono);font-size:11px;letter-spacing:.06em;padding:5px 9px;border-radius:6px;border:0;cursor:pointer;
+  color:var(--muted);background:transparent}
+.grp button:hover{color:var(--text)}
+.grp button.on{color:#04060c;background:var(--chart);font-weight:700}
+.grp.tg button.on{color:var(--chart);background:rgba(34,211,238,.12);box-shadow:inset 0 0 0 1px rgba(34,211,238,.45)}
+.spacer{flex:1}
+.live{display:flex;align-items:center;gap:8px;font-family:var(--mono);font-size:10.5px;letter-spacing:.12em;color:var(--muted);text-transform:uppercase}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--warn)}
+.dot.on{background:var(--long);box-shadow:0 0 0 0 rgba(52,211,153,.6);animation:ping 2s infinite}
+.dot.off{background:var(--short)}
+@keyframes ping{0%{box-shadow:0 0 0 0 rgba(52,211,153,.55)}80%{box-shadow:0 0 0 9px rgba(52,211,153,0)}100%{box-shadow:0 0 0 0 rgba(52,211,153,0)}}
+
+/* ---------- inhoud ---------- */
+main{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:12px;padding:12px}
+.box{position:relative;border-radius:14px;background:var(--panel);border:1px solid rgba(255,255,255,.06);
+  box-shadow:0 0 0 1px rgba(34,211,238,.12),0 20px 60px -20px rgba(0,0,0,.8)}
+#chartbox{overflow:hidden;min-height:0}
+#chart{position:absolute;inset:0}
+#legend{position:absolute;left:12px;top:10px;z-index:3;pointer-events:none;font-family:var(--mono);font-size:11.5px;
+  display:flex;gap:12px;flex-wrap:wrap;align-items:center;text-shadow:0 1px 2px #000}
+#legend .t{color:var(--text);font-weight:700;letter-spacing:.06em}
+#legend span i{font-style:normal;color:var(--muted);margin-right:3px}
+#legend .ema20{color:#a78bfa} #legend .ema50{color:#fbbf24}
+#loading{position:absolute;inset:0;display:grid;place-items:center;z-index:4;font-family:var(--mono);font-size:12px;color:var(--muted);
+  background:rgba(4,6,12,.55)}
+aside{display:flex;flex-direction:column;gap:12px;min-height:0;overflow:auto}
+aside .box{padding:14px}
+.sec{font-family:var(--mono);font-size:9.5px;letter-spacing:.2em;color:var(--muted);text-transform:uppercase;margin:0 0 10px;
+  display:flex;justify-content:space-between;gap:8px}
+.sec b{color:var(--dim);font-weight:500}
+.pill{font-family:var(--mono);font-size:11px;font-weight:700;letter-spacing:.14em;padding:5px 10px;border-radius:7px;border:1px solid currentColor;
+  background:color-mix(in srgb,currentColor 12%,transparent)}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:6px 12px;font-size:12px;margin-top:12px}
+.kv .k{color:var(--muted);font-family:var(--mono);font-size:10px;letter-spacing:.12em;text-transform:uppercase;align-self:center}
+.kv .v{font-family:var(--mono);text-align:right;font-variant-numeric:tabular-nums}
+.note{display:grid;grid-template-columns:22px minmax(0,1fr);gap:4px 10px;padding:9px 10px;border-radius:9px;cursor:pointer;
+  background:rgba(255,255,255,.025);border:1px solid rgba(255,255,255,.06);margin-bottom:7px;transition:border-color .2s}
+.note:hover{border-color:rgba(34,211,238,.5)}
+.note.new{border-color:rgba(34,211,238,.45);box-shadow:0 0 18px -8px var(--chart)}
+.note .no{width:20px;height:20px;border-radius:50%;display:grid;place-items:center;font-family:var(--mono);font-size:10px;font-weight:700;color:#04060c}
+.note .h{font-family:var(--mono);font-size:10px;color:var(--muted);letter-spacing:.06em;align-self:center}
+.note .x{grid-column:2;font-family:var(--mono);font-size:11.5px;line-height:1.45}
+.empty{font-family:var(--mono);font-size:11px;color:var(--muted);line-height:1.6;padding:12px;border:1px dashed rgba(255,255,255,.1);border-radius:10px}
+.lg{display:grid;gap:6px;font-family:var(--mono);font-size:10.5px;color:var(--muted)}
+.lg span{display:flex;align-items:center;gap:8px}
+.lg i{display:inline-block;width:18px;height:0;border-top:2px solid}
+.foot{font-family:var(--mono);font-size:10px;color:var(--dim);margin-top:10px;line-height:1.5}
+
+@media (max-width:900px){
+  body{height:auto;overflow:auto}
+  .top{gap:10px;padding:10px 12px}
+  main{grid-template-columns:minmax(0,1fr);padding:10px}
+  #chartbox{height:64vh}
+  aside{overflow:visible}
+  .grp{max-width:100%;overflow-x:auto}
+  .grp button{padding:5px 7px;flex:none}
+}
+</style>
+</head>
+<body>
+<div class="top">
+  <a class="back" href="./">← Command Center</a>
+  <div class="sym"><b>BTC / USDT</b><small>PERPETUAL · OKX</small></div>
+  <div class="px"><span class="v" id="px">—</span><span class="d" id="chg">—</span></div>
+  <div class="grp" id="tfs">
+    <button data-tf="1m">1m</button><button data-tf="5m">5m</button><button data-tf="15m">15m</button>
+    <button data-tf="1h">1u</button><button data-tf="4h">4u</button><button data-tf="1d">1D</button><button data-tf="1w">1W</button>
+  </div>
+  <div class="grp tg" id="tgs">
+    <button data-k="notes">Aantekeningen</button><button data-k="levels">Niveaus</button>
+    <button data-k="liq">Liquidaties</button><button data-k="ema">EMA</button><button data-k="vol">Volume</button>
+  </div>
+  <div class="spacer"></div>
+  <div class="live"><span class="dot" id="dot"></span><span id="status">verbinden…</span></div>
+</div>
+
+<main>
+  <div class="box" id="chartbox">
+    <div id="legend"></div>
+    <div id="chart"></div>
+    <div id="loading">candles laden…</div>
+  </div>
+  <aside>
+    <div class="box">
+      <div class="sec"><span>Chart Agent nu</span><b id="age"></b></div>
+      <span class="pill" id="dir" style="color:var(--muted)">—</span>
+      <div class="kv">
+        <span class="k">Confluence</span><span class="v" id="conf">—</span>
+        <span class="k">Regime</span><span class="v" id="regime">—</span>
+        <span class="k">Agreement</span><span class="v" id="agree">—</span>
+        <span class="k">Entry</span><span class="v" id="entry">—</span>
+        <span class="k">Stop / Target</span><span class="v" id="sltp">—</span>
+      </div>
+    </div>
+    <div class="box">
+      <div class="sec"><span>Aantekeningen Chart Agent</span><b>laatste 5 · 1 = nieuwste</b></div>
+      <div id="notes"></div>
+    </div>
+    <div class="box">
+      <div class="sec"><span>Legenda</span></div>
+      <div class="lg">
+        <span><i style="border-color:#e2e8ff;border-top-style:dashed"></i>entry (positie of signaal)</span>
+        <span><i style="border-color:#fb7185;border-top-style:dashed"></i>stop-loss</span>
+        <span><i style="border-color:#34d399;border-top-style:dashed"></i>take-profit</span>
+        <span><i style="border-color:#22d3ee;border-top-style:dashed"></i>dag high/low · weekopening</span>
+        <span><i style="border-color:#fb923c"></i>short-liquidaties (boven) · <i style="border-color:#a78bfa"></i>long</span>
+        <span><i style="border-color:#a78bfa"></i>EMA 20 · <i style="border-color:#fbbf24"></i>EMA 50</span>
+      </div>
+      <div class="foot" id="src">Candles live van OKX · aantekeningen en niveaus van de bot.</div>
+    </div>
+  </aside>
+</main>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const usd = (v, d=0) => v == null || isNaN(v) ? "—" : "$" + (+v).toLocaleString("en-US", {minimumFractionDigits:d, maximumFractionDigits:d});
+const fmtP = v => (+v).toLocaleString("en-US", {minimumFractionDigits:1, maximumFractionDigits:1});
+const store = {get(k, d){ try { const v = localStorage.getItem("tv." + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
+               set(k, v){ try { localStorage.setItem("tv." + k, JSON.stringify(v)); } catch {} }};
+
+/* ---------- bronnen ---------- */
+const PAGES = location.hostname.endsWith(".github.io") ? {
+  owner: location.hostname.split(".")[0], repo: location.pathname.split("/").filter(Boolean)[0] || location.hostname,
+  branch: "dashboard-data" } : null;
+const OKX = "https://www.okx.com", INST = "BTC-USDT-SWAP";
+const TF = {"1m": {bar: "1m", sec: 60}, "5m": {bar: "5m", sec: 300}, "15m": {bar: "15m", sec: 900},
+            "1h": {bar: "1H", sec: 3600}, "4h": {bar: "4H", sec: 14400}, "1d": {bar: "1Dutc", sec: 86400}, "1w": {bar: "1Wutc", sec: 604800}};
+let tf = TF[store.get("tf", "15m")] ? store.get("tf", "15m") : "15m";
+const tog = Object.assign({notes: true, levels: true, liq: true, ema: true, vol: true}, store.get("tog", {}));
+
+/* ---------- tijdzone (grafiek toont lokale tijd, standaard Brussel) ---------- */
+let TZ = "Europe/Brussels";
+const offCache = new Map();
+function tzOffsetSec(ms){
+  const m = /^(?:UTC|GMT)?\s*([+-])(\d{1,2})(?::?(\d{2}))?$/i.exec(TZ.trim());
+  if (m) return (m[1] === "-" ? -1 : 1) * (+m[2] * 3600 + +(m[3] || 0) * 60);
+  if (/^(UTC|GMT|Z)$/i.test(TZ.trim())) return 0;
+  const key = TZ + Math.floor(ms / 3.6e6);
+  if (offCache.has(key)) return offCache.get(key);
+  let off = 0;
+  try {
+    const p = Object.fromEntries(new Intl.DateTimeFormat("en-US", {timeZone: TZ, hourCycle: "h23", year: "numeric", month: "2-digit",
+      day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit"}).formatToParts(new Date(ms)).map(x => [x.type, x.value]));
+    off = Math.round((Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute, +p.second) - ms) / 1000);
+  } catch {}
+  offCache.set(key, off); return off;
+}
+const toT = ms => Math.floor(ms / 1000) + tzOffsetSec(ms);
+const hhmm = ms => { const d = new Date(ms + tzOffsetSec(ms) * 1000); return d.toISOString().slice(11, 16); };
+const ddmm = ms => { const d = new Date(ms + tzOffsetSec(ms) * 1000); return d.toISOString().slice(8, 10) + "-" + d.toISOString().slice(5, 7); };
+
+/* ---------- grafiek ---------- */
+const LW = LightweightCharts;
+const chart = LW.createChart($("chart"), {
+  autoSize: true,
+  layout: {background: {type: "solid", color: "rgba(0,0,0,0)"}, textColor: "#7c8bb0", fontSize: 11,
+           fontFamily: 'ui-monospace, "SF Mono", Menlo, Consolas, monospace'},
+  grid: {vertLines: {color: "rgba(120,160,255,.06)"}, horzLines: {color: "rgba(120,160,255,.06)"}},
+  crosshair: {mode: LW.CrosshairMode.Normal,
+    vertLine: {color: "rgba(34,211,238,.45)", labelBackgroundColor: "#0e7490"},
+    horzLine: {color: "rgba(34,211,238,.45)", labelBackgroundColor: "#0e7490"}},
+  rightPriceScale: {borderColor: "rgba(120,160,255,.18)", scaleMargins: {top: .08, bottom: .2}},
+  timeScale: {borderColor: "rgba(120,160,255,.18)", timeVisible: true, secondsVisible: false, rightOffset: 6, barSpacing: 8},
+  localization: {priceFormatter: fmtP},
+});
+const candles = chart.addCandlestickSeries({upColor: "#34d399", downColor: "#fb7185", borderVisible: false,
+  wickUpColor: "#34d399", wickDownColor: "#fb7185", priceFormat: {type: "price", precision: 1, minMove: .1}});
+const vol = chart.addHistogramSeries({priceScaleId: "vol", priceFormat: {type: "volume"}, lastValueVisible: false, priceLineVisible: false});
+chart.priceScale("vol").applyOptions({scaleMargins: {top: .84, bottom: 0}});
+const lineOpts = c => ({color: c, lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false});
+const ema20 = chart.addLineSeries(lineOpts("rgba(167,139,250,.95)"));
+const ema50 = chart.addLineSeries(lineOpts("rgba(251,191,36,.8)"));
+
+let bars = [], source = "okx", loadingMore = false, noMore = false, hovering = false;
+const toBar = b => ({time: toT(b.ms), open: b.open, high: b.high, low: b.low, close: b.close});
+const toVol = b => ({time: toT(b.ms), value: b.vol, color: b.close >= b.open ? "rgba(52,211,153,.35)" : "rgba(251,113,133,.35)"});
+function emaSeries(n){ const k = 2 / (n + 1); let e = null; return bars.map(b => { e = e == null ? b.close : b.close * k + e * (1 - k); return {time: toT(b.ms), value: e}; }); }
+
+function setAll(keepView){
+  const r = keepView ? chart.timeScale().getVisibleLogicalRange() : null;
+  candles.setData(bars.map(toBar));
+  vol.setData(tog.vol ? bars.map(toVol) : []);
+  ema20.setData(tog.ema ? emaSeries(20) : []); ema50.setData(tog.ema ? emaSeries(50) : []);
+  if (r) chart.timeScale().setVisibleLogicalRange({from: r.from + keepView, to: r.to + keepView});
+  renderOverlays(); legend();
+}
+
+/* ---------- OKX: historie + live ---------- */
+async function okx(path){
+  const r = await fetch(OKX + path); const j = await r.json();
+  if (j.code !== "0") throw new Error(j.msg || "OKX " + j.code);
+  return j.data;
+}
+const parse = rows => rows.map(r => ({ms: +r[0], open: +r[1], high: +r[2], low: +r[3], close: +r[4], vol: +r[6]})).reverse();
+
+let loadId = 0;
+async function loadTf(){
+  const id = ++loadId; $("loading").style.display = "grid"; noMore = false;
+  document.querySelectorAll("#tfs button").forEach(b => b.classList.toggle("on", b.dataset.tf === tf));
+  try {
+    let data = parse(await okx(`/api/v5/market/candles?instId=${INST}&bar=${TF[tf].bar}&limit=300`));
+    if (data.length) data = parse(await okx(`/api/v5/market/history-candles?instId=${INST}&bar=${TF[tf].bar}&after=${data[0].ms}&limit=100`)).concat(data);
+    if (id !== loadId) return;
+    bars = data; source = "okx";
+  } catch (e){
+    if (id !== loadId) return;
+    source = "bot"; bars = botBars();
+    status(bars.length ? "OKX niet bereikbaar · bot-data" : "OKX niet bereikbaar", "warn");
+  }
+  setAll(0); chart.timeScale().scrollToRealTime();
+  $("loading").style.display = "none";
+  connectWs();
+}
+function botBars(){
+  const rows = (botState?.chart?.candles || {})[tf] || [];
+  return rows.map(r => ({ms: r[0], open: r[1], high: r[2], low: r[3], close: r[4], vol: 0}));
+}
+async function loadMore(){
+  if (loadingMore || noMore || source !== "okx" || !bars.length) return;
+  loadingMore = true;
+  try {
+    const older = parse(await okx(`/api/v5/market/history-candles?instId=${INST}&bar=${TF[tf].bar}&after=${bars[0].ms}&limit=100`));
+    if (!older.length){ noMore = true; return; }
+    bars = older.concat(bars); setAll(older.length);
+  } catch {} finally { loadingMore = false; }
+}
+chart.timeScale().subscribeVisibleLogicalRangeChange(r => { if (r && r.from < 15) loadMore(); });
+
+// live: websocket (poort 443, anders 8443); lukt dat niet, dan elke 3 s de laatste candles via REST
+const WS_URLS = ["wss://ws.okx.com/ws/v5/business", "wss://ws.okx.com:8443/ws/v5/business"];
+let ws = null, pingT = null, pollT = null, wsFails = 0;
+function startPolling(){
+  if (pollT) return;
+  status("live · OKX (elke 3 s)", "on");
+  pollT = setInterval(async () => {
+    if (source !== "okx") return;
+    const myTf = tf;
+    try { const rows = await okx(`/api/v5/market/candles?instId=${INST}&bar=${TF[myTf].bar}&limit=2`); if (myTf === tf) rows.reverse().forEach(upsert); }
+    catch { status("OKX niet bereikbaar", "off"); }
+  }, 3000);
+}
+function connectWs(){
+  if (ws){ ws.onclose = null; try { ws.close(); } catch {} ws = null; }
+  clearInterval(pingT);
+  if (source !== "okx") return;
+  if (wsFails >= 4){ startPolling(); return; }
+  const myTf = tf;
+  let opened = false;
+  ws = new WebSocket(WS_URLS[wsFails % 2]);
+  ws.onopen = () => { opened = true; wsFails = 0; clearInterval(pollT); pollT = null;
+    ws.send(JSON.stringify({op: "subscribe", args: [{channel: "candle" + TF[myTf].bar, instId: INST}]})); status("live · OKX", "on"); };
+  ws.onmessage = ev => {
+    if (ev.data === "pong" || myTf !== tf) return;
+    let m; try { m = JSON.parse(ev.data); } catch { return; }
+    (m.data || []).forEach(upsert);
+  };
+  ws.onclose = () => {
+    if (!opened){ wsFails++; if (wsFails >= 2) startPolling(); }
+    else status("verbinding weg · opnieuw…", "off");
+    setTimeout(() => { if (myTf === tf) connectWs(); }, opened ? 3000 : 1000);
+  };
+  pingT = setInterval(() => { if (ws && ws.readyState === 1) ws.send("ping"); }, 25000);
+}
+function upsert(r){
+  const b = {ms: +r[0], open: +r[1], high: +r[2], low: +r[3], close: +r[4], vol: +r[6]}, last = bars[bars.length - 1];
+  if (last && b.ms === last.ms) bars[bars.length - 1] = b;
+  else if (!last || b.ms > last.ms) bars.push(b);
+  else return;
+  candles.update(toBar(b));
+  if (tog.vol) vol.update(toVol(b));
+  if (tog.ema){ const e20 = emaSeries(20), e50 = emaSeries(50); ema20.update(e20[e20.length - 1]); ema50.update(e50[e50.length - 1]); }
+  headerPrice(b.close);
+  if (!hovering) legend();
+}
+
+/* ---------- koptekst, legenda ---------- */
+let lastPx = null, open24 = null;
+function headerPrice(p){
+  const el = $("px"); el.textContent = fmtP(p);
+  if (lastPx != null && p !== lastPx) el.className = "v " + (p > lastPx ? "up" : "down");
+  lastPx = p;
+  if (open24){ const d = (p / open24 - 1) * 100, c = $("chg"); c.textContent = (d >= 0 ? "+" : "") + d.toFixed(2) + "% 24u"; c.className = "d " + (d >= 0 ? "up" : "down"); }
+  document.title = `${fmtP(p)} · BTC Chart`;
+}
+async function ticker(){
+  try { const t = (await okx(`/api/v5/market/ticker?instId=${INST}`))[0]; open24 = +t.open24h; headerPrice(+t.last); } catch {}
+}
+function legend(bar){
+  const b = bar || (bars.length ? toBar(bars[bars.length - 1]) : null);
+  if (!b){ $("legend").innerHTML = ""; return; }
+  const chg = (b.close / b.open - 1) * 100, cls = b.close >= b.open ? "up" : "down";
+  const lbl = {"1h": "1u", "4h": "4u", "1d": "1D", "1w": "1W"}[tf] || tf;
+  $("legend").innerHTML = `<span class="t">BTCUSDT.P · ${lbl}</span>`
+    + ["O", "H", "L", "C"].map((k, i) => `<span><i>${k}</i><b class="${cls}">${fmtP([b.open, b.high, b.low, b.close][i])}</b></span>`).join("")
+    + `<span class="${cls}">${chg >= 0 ? "+" : ""}${chg.toFixed(2)}%</span>`
+    + (tog.ema ? `<span class="ema20">EMA 20</span><span class="ema50">EMA 50</span>` : "");
+}
+chart.subscribeCrosshairMove(p => {
+  const d = p && p.time ? p.seriesData.get(candles) : null;
+  hovering = !!d; legend(d || null);
+});
+function status(txt, kind){ $("status").textContent = txt; $("dot").className = "dot" + (kind === "on" ? " on" : kind === "off" ? " off" : ""); }
+
+/* ---------- gegevens van de bot: aantekeningen, niveaus, signaal ---------- */
+let botState = null;
+async function loadState(){
+  if (!PAGES) return (await fetch("api/state", {cache: "no-store"})).json();
+  const {owner, repo, branch} = PAGES;
+  let res = await fetch(`https://api.github.com/repos/${owner}/${repo}/contents/state.json?ref=${branch}`,
+                        {cache: "no-store", headers: {Accept: "application/vnd.github.raw+json"}}).catch(() => null);
+  if (!res || (!res.ok && res.status !== 404))
+    res = await fetch(`https://raw.githubusercontent.com/${owner}/${repo}/${branch}/state.json?t=${Date.now()}`, {cache: "no-store"});
+  if (!res.ok) throw new Error("HTTP " + res.status);
+  return res.json();
+}
+async function loadBot(){
+  try {
+    botState = await loadState();
+    if (botState?.meta?.timezone && botState.meta.timezone !== TZ){ TZ = botState.meta.timezone; offCache.clear(); if (bars.length) setAll(0); }
+    renderBot();
+  } catch (e){ $("notes").innerHTML = `<div class="empty">Kan de bot niet bereiken (${esc(e.message)}). De grafiek zelf blijft live.</div>`; }
+}
+const NOTE_COL = {long: "#34d399", short: "#fb7185"};
+const noteCol = n => NOTE_COL[n.dir] || (n.kind === "macro" ? "#fbbf24" : "#a78bfa");
+const KIND = {signaal: "signaal", regime: "regime", momentum: "momentum", niveau: "niveau", rsi: "RSI", liquiditeit: "liquiditeit", macro: "macro"};
+const notesNewest = () => ((botState?.chart?.notes) || []).slice(-5).reverse();
+
+let priceLines = [];
+function renderOverlays(){
+  priceLines.forEach(l => candles.removePriceLine(l)); priceLines = [];
+  const c = botState?.chart || {}, e = botState?.execution || {}, add = o => priceLines.push(candles.createPriceLine(o));
+  // aantekeningen als markers op de candle waarin ze vielen
+  const sec = TF[tf].sec, first = bars.length ? bars[0].ms : Infinity;
+  const markers = !tog.notes ? [] : notesNewest().map((n, i) => ({n, i})).filter(({n}) => n.ts >= first).map(({n, i}) => {
+    const barMs = Math.floor(n.ts / (sec * 1000)) * sec * 1000;
+    const pos = n.dir === "short" ? "aboveBar" : n.dir === "long" ? "belowBar" : "inBar";
+    return {time: toT(tf === "1w" ? bars.reduce((a, b) => b.ms <= n.ts ? b.ms : a, bars[0].ms) : barMs), position: pos, color: noteCol(n),
+            shape: n.dir === "short" ? "arrowDown" : n.dir === "long" ? "arrowUp" : "circle", text: String(i + 1), size: 1.4};
+  }).sort((a, b) => a.time - b.time);
+  candles.setMarkers(markers);
+  // niveaus
+  if (tog.levels) (c.levels || []).forEach(L => add({price: L.price, color: L.kind === "rond" ? "rgba(124,139,176,.45)" : "rgba(34,211,238,.75)",
+    lineWidth: 1, lineStyle: L.kind === "rond" ? LW.LineStyle.Dotted : LW.LineStyle.Dashed, axisLabelVisible: L.kind !== "rond", title: L.name}));
+  // liquidatieclusters (geschat)
+  if (tog.liq) ((c.liquidity || {}).clusters || []).filter(x => x.strength >= .1).forEach(x => add({price: x.price,
+    color: x.side === "short" ? "rgba(251,146,60,.8)" : "rgba(167,139,250,.8)", lineWidth: x.strength >= .25 ? 3 : x.strength >= .15 ? 2 : 1,
+    lineStyle: LW.LineStyle.Solid, axisLabelVisible: x.strength >= .2, title: `liq ${x.side} ${Math.round(x.strength * 100)}%`}));
+  // positie of actueel signaal
+  const p = e.position, sig = !p && c.entry && c.direction !== "none";
+  const lv = p ? [["entry", p.entry_price, "#e2e8ff"], ["SL", p.stop_loss, "#fb7185"], ["TP", p.take_profit, "#34d399"]]
+             : sig ? [["signaal", c.entry, "#e2e8ff"], ["SL", c.stop_loss, "#fb7185"], ["TP", c.take_profit, "#34d399"]] : [];
+  lv.forEach(([t, price, color]) => price && add({price, color, lineWidth: 1, lineStyle: LW.LineStyle.Dashed, axisLabelVisible: true, title: t}));
+}
+function renderBot(){
+  const c = botState?.chart || {};
+  const dir = c.direction, pill = $("dir");
+  pill.textContent = dir === "long" ? "▲ LONG" : dir === "short" ? "▼ SHORT" : "◌ WACHT";
+  pill.style.color = dir === "long" ? "var(--long)" : dir === "short" ? "var(--short)" : "var(--muted)";
+  const v = c.confluence; $("conf").textContent = v == null ? "—" : (v >= 0 ? "+" : "") + v.toFixed(3);
+  $("conf").className = "v " + (v > 0 ? "up" : v < 0 ? "down" : "");
+  $("regime").textContent = (c.regime?.name || "—") + (c.regime?.adx_1h ? " · ADX " + Math.round(c.regime.adx_1h) : "");
+  $("agree").textContent = c.agreement == null ? "—" : Math.round(c.agreement * 100) + "%";
+  $("entry").textContent = c.entry ? usd(c.entry, 1) : "—";
+  $("sltp").textContent = c.stop_loss ? `${usd(c.stop_loss)} / ${usd(c.take_profit)}` : "—";
+  $("age").textContent = c.ts ? "analyse " + hhmm(c.ts) : "";
+  const notes = notesNewest();
+  $("notes").innerHTML = notes.length ? notes.map((n, i) => `<div class="note ${i === 0 ? "new" : ""}" data-ts="${n.ts}">
+      <span class="no" style="background:${noteCol(n)}">${i + 1}</span>
+      <span class="h">${esc(ddmm(n.ts))} ${esc(hhmm(n.ts))} · ${esc(KIND[n.kind] || n.kind)} · ${usd(n.price)}</span>
+      <span class="x">${esc(n.text)}</span></div>`).join("")
+    : `<div class="empty">Nog geen aantekeningen. De Chart Agent noteert regimewissels, omslag van momentum, gebroken niveaus,
+       RSI-extremen, liquidatieclusters, macro-events en signalen. Alleen de laatste 5 blijven staan.</div>`;
+  document.querySelectorAll(".note").forEach(el => el.addEventListener("click", () => {
+    const t = toT(+el.dataset.ts), s = TF[tf].sec;
+    chart.timeScale().setVisibleRange({from: t - 80 * s, to: t + 30 * s});
+  }));
+  if (source === "bot"){ bars = botBars(); setAll(0); }
+  else renderOverlays();
+  $("src").textContent = (source === "okx" ? "Candles live van OKX" : "Candles van de bot (OKX niet bereikbaar)")
+    + " · aantekeningen en niveaus van de bot" + (PAGES ? " via GitHub (elke 90 s)" : "") + ".";
+}
+
+/* ---------- knoppen ---------- */
+document.querySelectorAll("#tfs button").forEach(b => b.addEventListener("click", () => {
+  if (b.dataset.tf === tf) return; tf = b.dataset.tf; store.set("tf", tf); loadTf();
+}));
+function paintToggles(){ document.querySelectorAll("#tgs button").forEach(b => b.classList.toggle("on", !!tog[b.dataset.k])); }
+document.querySelectorAll("#tgs button").forEach(b => b.addEventListener("click", () => {
+  tog[b.dataset.k] = !tog[b.dataset.k]; store.set("tog", tog); paintToggles(); setAll(0);
+}));
+paintToggles();
+
+loadBot().then(() => {}); setInterval(loadBot, PAGES ? 90000 : 15000);
+ticker(); setInterval(ticker, 30000);
+loadTf();
+</script>
+</body>
+</html>

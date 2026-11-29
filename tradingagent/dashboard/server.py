@@ -29,6 +29,10 @@ STATIC_FILES = {
     "/apple-touch-icon.png": ("apple-touch-icon.png", "image/png"),
     "/apple-touch-icon-precomposed.png": ("apple-touch-icon.png", "image/png"),
     "/favicon.ico": ("icon-192.png", "image/png"),
+    "/chart": ("chart.html", "text/html; charset=utf-8"),
+    "/chart.html": ("chart.html", "text/html; charset=utf-8"),
+    "/vendor/lightweight-charts.js": ("vendor/lightweight-charts.js", "application/javascript"),
+    "/vendor/LICENSE-lightweight-charts.txt": ("vendor/LICENSE-lightweight-charts.txt", "text/plain; charset=utf-8"),
 }
 
 
