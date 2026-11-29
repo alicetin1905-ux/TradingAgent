@@ -5,6 +5,7 @@
   python -m tradingagent backtest --days 30   historische test met dezelfde agents
   python -m tradingagent report               resultaten, reviews en parameterwijzigingen
   python -m tradingagent dashboard            live dashboard op http://localhost:8050
+  python -m tradingagent pages-publish        dashboard 1x naar GitHub Pages (eerste keer inloggen)
   python -m tradingagent reset-killswitch     kill switch na max drawdown handmatig vrijgeven
 """
 from __future__ import annotations
@@ -66,6 +67,12 @@ def cmd_run(cfg, args):
 
         from .dashboard.server import serve
         threading.Thread(target=serve, args=(cfg, cfg.db_path, args.host, args.port), daemon=True).start()
+    publisher = None
+    if cfg.pages.enabled:
+        from .dashboard.pages import PagesPublisher
+        publisher = PagesPublisher(cfg)
+        log.info("GitHub Pages: status wordt elke %.0f min gepubliceerd naar branch %s",
+                 cfg.pages.interval_minutes, cfg.pages.branch)
     log.info("Gestart: exchange=%s symbol=%s mode=%s", cfg.exchange.id, cfg.exchange.symbol, cfg.exchange.mode)
     stop = {"flag": False}
     signal.signal(signal.SIGINT, lambda *_: stop.update(flag=True))
@@ -76,6 +83,8 @@ def cmd_run(cfg, args):
             orch.step(orch.market.now_ms())
         except Exception:
             log.exception("Fout in stap - volgende poging bij de volgende cyclus")
+        if publisher:
+            publisher.maybe_publish()
         time.sleep(max(1.0, cfg.schedule.loop_seconds - (time.time() - started)))
     log.info("Gestopt. Let op: een open positie blijft op de exchange staan met SL/TP.")
 
@@ -110,6 +119,21 @@ def cmd_dashboard(cfg, args):
     from .dashboard.server import serve
 
     serve(cfg, args.db or cfg.db_path, args.host, args.port)
+
+
+def cmd_pages_publish(cfg, args):
+    """Eenmalig publiceren in de terminal (git mag hier om je GitHub-inlog vragen)."""
+    from .dashboard.pages import PagesPublisher, pages_url
+
+    pub = PagesPublisher(cfg)
+    remote = pub.remote_url()
+    print(f"Publiceren naar {remote} (branch {cfg.pages.branch})...")
+    print("Vraagt git om een gebruikersnaam en wachtwoord? Gebruikersnaam = je GitHub-naam, "
+          "wachtwoord = je fine-grained token (zie README). De Mac onthoudt het daarna.")
+    pub.publish(interactive=True)
+    print("Gelukt.", f"Dashboard: {pages_url(remote)}" if pages_url(remote) else "")
+    if not cfg.pages.enabled:
+        print("Let op: zet in config.yaml 'pages: enabled: true' zodat de bot dit elke paar minuten doet.")
 
 
 def cmd_report(cfg, args):
@@ -164,11 +188,13 @@ def main(argv=None):
     d.add_argument("--port", type=int, default=8050)
     sub.add_parser("report")
     sub.add_parser("reset-killswitch")
+    sub.add_parser("pages-publish", help="dashboard-status 1x naar GitHub Pages pushen (eerste keer: inloggen)")
     args = ap.parse_args(argv)
     _setup_logging(args.verbose, getattr(args, "logfile", None))
     cfg = load_config(args.config)
     {"analyze": cmd_analyze, "run": cmd_run, "backtest": cmd_backtest,
-     "report": cmd_report, "reset-killswitch": cmd_reset, "dashboard": cmd_dashboard}[args.cmd](cfg, args)
+     "report": cmd_report, "reset-killswitch": cmd_reset, "dashboard": cmd_dashboard,
+     "pages-publish": cmd_pages_publish}[args.cmd](cfg, args)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,34 @@
+# Zet het dashboard (alleen de pagina, geen bot) op GitHub Pages.
+# De live data komt van de bot op je Mac via de branch `dashboard-data`.
+# Eenmalig: Settings -> Pages -> Source: "GitHub Actions".
+name: Dashboard op GitHub Pages
+
+on:
+  push:
+    branches: [main]
+    paths: ["tradingagent/dashboard/static/**", ".github/workflows/pages.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: tradingagent/dashboard/static
+      - id: deployment
+        uses: actions/deploy-pages@v4

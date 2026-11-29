@@ -171,6 +171,18 @@ class LLMConfig:
 
 
 @dataclass
+class PagesConfig:
+    """Dashboard live op GitHub Pages: de bot pusht elke paar minuten state.json naar een aparte branch.
+
+    Let op: een publieke repo = iedereen met de link ziet saldo, trades en posities.
+    """
+    enabled: bool = False
+    branch: str = "dashboard-data"       # alleen data, steeds 1 commit (wordt overschreven)
+    interval_minutes: float = 2.0
+    remote_url: str = ""                 # leeg = dezelfde remote als je TradingAgent-map (origin)
+
+
+@dataclass
 class Config:
     exchange: ExchangeConfig = field(default_factory=ExchangeConfig)
     schedule: ScheduleConfig = field(default_factory=ScheduleConfig)
@@ -180,6 +192,7 @@ class Config:
     macro: MacroConfig = field(default_factory=MacroConfig)
     outlook: OutlookConfig = field(default_factory=OutlookConfig)
     llm: LLMConfig = field(default_factory=LLMConfig)
+    pages: PagesConfig = field(default_factory=PagesConfig)
     data_dir: str = "data"
 
     @property

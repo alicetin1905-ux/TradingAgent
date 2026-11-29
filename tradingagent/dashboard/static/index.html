@@ -350,7 +350,14 @@ header{position:relative;z-index:2;display:flex;align-items:center;gap:20px;flex
 "use strict";
 const $ = id => document.getElementById(id);
 const TFS = ["1m","5m","15m","30m","1h","4h","1d","1w"];
-const POLL_MS = 4000;
+// Op GitHub Pages (eigenaar.github.io/Repo/) is er geen server: de bot pusht state.json naar
+// een aparte branch en deze pagina leest die via de GitHub API (max 60 verzoeken/uur per IP).
+const PAGES = location.hostname.endsWith(".github.io") ? {
+  owner: location.hostname.split(".")[0],
+  repo: location.pathname.split("/").filter(Boolean)[0] || location.hostname,
+  branch: "dashboard-data" } : null;
+const POLL_MS = PAGES ? 90000 : 4000;
+const STALE = PAGES ? [480, 900] : [150, 600];   // seconden: vertraagd / offline
 let prev = null, lastState = null;
 
 /* ---------- formatting ---------- */
@@ -403,8 +410,9 @@ function renderHeader(s){
     pe.className = "v" + (old != null && price !== old ? (price > old ? " up" : " down") : ""); }
   $("h-eq").textContent = usd(s.execution?.equity);
   const hb = m.heartbeat, age = hb ? (now - hb)/1000 : Infinity, dot = $("h-dot");
-  dot.className = "dot" + (age > 600 ? " off" : age > 150 ? " stale" : "");
-  $("h-live").textContent = !hb ? "BOT NIET ACTIEF" : age > 600 ? "OFFLINE · " + ago(hb, now) : "LIVE · update " + ago(hb, now);
+  dot.className = "dot" + (age > STALE[1] ? " off" : age > STALE[0] ? " stale" : "");
+  $("h-live").textContent = !hb ? "BOT NIET ACTIEF" : age > STALE[1] ? "OFFLINE · " + ago(hb, now)
+    : "LIVE · update " + ago(hb, now) + (PAGES ? " · via GitHub" : "");
 }
 setInterval(() => { $("h-clock").textContent = tm(Date.now()); }, 1000);
 
@@ -698,7 +706,7 @@ function pulse(key, color, big=true){
 function flash(key){ const id = {ce:"t-exec", er:"t-review", rc:"t-chart"}[key], el = $(id); el.classList.add("flash"); setTimeout(() => el.classList.remove("flash"), 900); }
 // kleine datapakketjes als teken van leven
 setInterval(() => { if (document.hidden || !lastState?.meta?.heartbeat) return;
-  const age = (lastState.server_time - lastState.meta.heartbeat)/1000; if (age > 300) return;
+  const age = (lastState.server_time - lastState.meta.heartbeat)/1000; if (age > STALE[0] * 2) return;
   pulse("ce", "#22d3ee", false); setTimeout(() => pulse("er", "#a78bfa", false), 900); setTimeout(() => pulse("rc", "#f472b6", false), 1800); }, 3200);
 
 function renderLinks(s){
@@ -713,15 +721,28 @@ function renderLinks(s){
 }
 
 /* ---------- loop ---------- */
+async function loadState(){
+  if (!PAGES) return (await fetch("api/state", {cache:"no-store"})).json();
+  const {owner, repo, branch} = PAGES;
+  let res = await fetch(`https://api.github.com/repos/${owner}/${repo}/contents/state.json?ref=${branch}`,
+                        {cache:"no-store", headers:{Accept:"application/vnd.github.raw+json"}}).catch(() => null);
+  if (!res || (!res.ok && res.status !== 404))   // limiet van de API bereikt: via raw
+    res = await fetch(`https://raw.githubusercontent.com/${owner}/${repo}/${branch}/state.json?t=${Date.now()}`, {cache:"no-store"});
+  if (res.status === 404) return {error: "Nog geen data op GitHub. Zet op de Mac in config.yaml 'pages: enabled: true' en draai 'python -m tradingagent pages-publish'."};
+  if (!res.ok) throw new Error("GitHub HTTP " + res.status);
+  const s = await res.json();
+  s.server_time = Date.now();   // leeftijd van de data meten tegen nu, niet tegen het publicatiemoment
+  return s;
+}
 async function tick(){
   try{
-    const res = await fetch("api/state", {cache:"no-store"}); const s = await res.json();
+    const s = await loadState();
     const banner = $("banner");
     if (s.error){ banner.style.display = "block"; banner.textContent = "⚠ " + s.error; return; }
     banner.style.display = "none";
     lastState = s; renderHeader(s); renderChart(s.chart); renderExec(s.execution, s); renderReview(s);
     drawLinks(); renderLinks(s); prev = s;
-  } catch(err){ const b = $("banner"); b.style.display = "block"; b.textContent = "⚠ Geen verbinding met de dashboard-server (" + err.message + ")";
+  } catch(err){ const b = $("banner"); b.style.display = "block"; b.textContent = "⚠ Geen verbinding met " + (PAGES ? "GitHub" : "de dashboard-server") + " (" + err.message + ")";
     $("h-dot").className = "dot off"; $("h-live").textContent = "GEEN VERBINDING"; }
 }
 addEventListener("resize", () => requestAnimationFrame(drawLinks));
