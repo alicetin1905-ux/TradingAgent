@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import argparse
+from pathlib import Path
 import json
 import logging
 import signal
@@ -101,10 +102,18 @@ def cmd_backtest(cfg, args):
     start = end - args.days * 86_400_000
     logging.getLogger("tradingagent").setLevel(logging.WARNING)
     print(f"Historie downloaden ({args.days} dagen, alle 8 timeframes)...")
-    ex = make_exchange(cfg.exchange)
-    data = download_history(ex, cfg.exchange.symbol, start, end)
-    fut = fetch_futures_history(ex, cfg.exchange.symbol, start - 7 * 86_400_000, end) \
-        if cfg.exchange.use_futures_data else None
+    if args.source == "binance":   # openbare Binance-datadump: jaren historie incl. open interest/long-short
+        from .binance_data import download_history_binance, fetch_futures_history_binance
+        cache = Path(cfg.data_dir) / "binance"
+        data = download_history_binance(start, end, cache)
+        from .binance_data import last_complete_ms
+        end = min(end, last_complete_ms(data))
+        fut = fetch_futures_history_binance(start - 7 * 86_400_000, end, cache) if cfg.exchange.use_futures_data else None
+    else:
+        ex = make_exchange(cfg.exchange)
+        data = download_history(ex, cfg.exchange.symbol, start, end)
+        fut = fetch_futures_history(ex, cfg.exchange.symbol, start - 7 * 86_400_000, end) \
+            if cfg.exchange.use_futures_data else None
     print("Backtest draaien...")
     res = run_backtest(cfg, data, start, end, step_minutes=args.step, learn=not args.no_learn,
                        storage_path=args.save, futures=fut)
@@ -191,6 +200,8 @@ def main(argv=None):
     b.add_argument("--days", type=int, default=14)
     b.add_argument("--step", type=int, default=5, help="minuten tussen beslismomenten")
     b.add_argument("--no-learn", action="store_true", help="Review Agent past niets aan")
+    b.add_argument("--source", choices=["okx", "binance"], default="okx",
+                   help="binance = gratis datadump (data.binance.vision), geschikt voor jaren historie")
     b.add_argument("--save", default=None, help="sla de backtest op in deze database (voor het dashboard)")
     d = sub.add_parser("dashboard")
     d.add_argument("--db", default=None, help="andere database, bijv. data/backtest.db")

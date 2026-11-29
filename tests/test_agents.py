@@ -899,3 +899,25 @@ def test_weekly_report_days_and_change_effect():
     assert this["best"]["id"] == 4 and this["worst"]["id"] == 6
     assert len(this["changes"]) == 1 and this["changes"][0]["effect"]["verdict"] == "beter"
     assert prev["trades"] == 3 and prev["pnl"] == -140 and prev["days"][6]["n"] == 1
+
+
+def test_binance_dump_parsing_and_weekly_candles():
+    import io, zipfile
+    from tradingagent.binance_data import _csv, _weekly_from_daily, KCOLS
+
+    def z(text):
+        b = io.BytesIO()
+        with zipfile.ZipFile(b, "w") as f:
+            f.writestr("x.csv", text)
+        return b.getvalue()
+    row = "1700000000000,1,2,0.5,1.5,10,1700000059999,15,3,5,7,0\n"
+    with_hdr = _csv(z(",".join(KCOLS) + "\n" + row), KCOLS)
+    no_hdr = _csv(z(row), KCOLS)
+    assert list(with_hdr["open_time"]) == list(no_hdr["open_time"]) == [1700000000000]
+    D = 86_400_000
+    mon = 1_795_392_000_000            # maandag 00:00 UTC
+    d = pd.DataFrame({"ts": [mon - D, mon, mon + D, mon + 6 * D, mon + 7 * D], "open": [1, 2, 3, 4, 5],
+                      "high": [9, 5, 6, 7, 8], "low": [0, 1, 2, 1.5, 4], "close": [1.5, 3, 4, 5, 6], "volume": [1] * 5})
+    w = _weekly_from_daily(d)
+    assert list(w["ts"]) == [mon - 7 * D, mon, mon + 7 * D]
+    assert w.loc[mon, "open"] == 2 and w.loc[mon, "high"] == 7 and w.loc[mon, "close"] == 5 and w.loc[mon, "volume"] == 3
