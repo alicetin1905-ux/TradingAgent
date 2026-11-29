@@ -15,7 +15,8 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from ..config import Config
+from ..config import Config, tzinfo_from
+from ..report import weekly_report
 
 log = logging.getLogger(__name__)
 STATIC = Path(__file__).parent / "static"
@@ -94,6 +95,11 @@ def build_state(cfg: Config, db_path: Path) -> dict:
             "SELECT * FROM param_changes WHERE reason NOT IN ('decay_naar_standaard', 'tf_accuracy', 'futures_accuracy', "
             "'nieuws_nauwkeurigheid') "
             "ORDER BY id DESC LIMIT 25")]
+        now = int(time.time() * 1000)
+        week_changes = [dict(r) for r in conn.execute(
+            "SELECT ts, trade_id, param, old, new, reason FROM param_changes WHERE ts >= ? ORDER BY ts",
+            (now - 15 * 86_400_000,))]
+        weekly = weekly_report(closed, week_changes, tzinfo_from(cfg.schedule.timezone), now)
         signals = [dict(r) for r in conn.execute(
             "SELECT id, ts, direction, confluence, forced, action, reason FROM signals ORDER BY id DESC LIMIT 10")]
         news = []
@@ -129,7 +135,7 @@ def build_state(cfg: Config, db_path: Path) -> dict:
             "quota": _kv(conn, "quota_state"),
             "segments": _kv(conn, "segments", {}),
             "exit_tuning": _kv(conn, "exit_tuning"),
-            "review": {"stats": stats, "reviews": reviews, "changes": changes},
+            "review": {"stats": stats, "reviews": reviews, "changes": changes, "weekly": weekly},
             "trades": closed[-40:][::-1],
             "signals": signals,
             "equity_curve": curve[-200:],

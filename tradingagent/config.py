@@ -171,6 +171,14 @@ class LLMConfig:
 
 
 @dataclass
+class BackupConfig:
+    """Dagelijkse kopie van trading.db en strategy_params.json (standaard naar iCloud Drive)."""
+    enabled: bool = True
+    dir: str = ""        # leeg = iCloud Drive/TradingAgent-backup, of data/backups als iCloud er niet is
+    keep: int = 14       # zoveel dagen bewaren
+
+
+@dataclass
 class PagesConfig:
     """Dashboard live op GitHub Pages: de bot pusht elke paar minuten state.json naar een aparte branch.
 
@@ -193,6 +201,7 @@ class Config:
     outlook: OutlookConfig = field(default_factory=OutlookConfig)
     llm: LLMConfig = field(default_factory=LLMConfig)
     pages: PagesConfig = field(default_factory=PagesConfig)
+    backup: BackupConfig = field(default_factory=BackupConfig)
     data_dir: str = "data"
 
     @property

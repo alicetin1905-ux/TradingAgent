@@ -67,6 +67,8 @@ def cmd_run(cfg, args):
 
         from .dashboard.server import serve
         threading.Thread(target=serve, args=(cfg, cfg.db_path, args.host, args.port), daemon=True).start()
+    from .backup import BackupService
+    backups = BackupService(cfg)
     publisher = None
     if cfg.pages.enabled:
         from .dashboard.pages import PagesPublisher
@@ -85,6 +87,7 @@ def cmd_run(cfg, args):
             log.exception("Fout in stap - volgende poging bij de volgende cyclus")
         if publisher:
             publisher.maybe_publish()
+        backups.maybe_run()
         time.sleep(max(1.0, cfg.schedule.loop_seconds - (time.time() - started)))
     log.info("Gestopt. Let op: een open positie blijft op de exchange staan met SL/TP.")
 
@@ -134,6 +137,13 @@ def cmd_pages_publish(cfg, args):
     print("Gelukt.", f"Dashboard: {pages_url(remote)}" if pages_url(remote) else "")
     if not cfg.pages.enabled:
         print("Let op: zet in config.yaml 'pages: enabled: true' zodat de bot dit elke paar minuten doet.")
+
+
+def cmd_backup(cfg, args):
+    from .backup import backup_dir, make_backup
+
+    print(f"Back-up naar {backup_dir(cfg)} ...")
+    print("Gelukt:", make_backup(cfg))
 
 
 def cmd_report(cfg, args):
@@ -188,13 +198,14 @@ def main(argv=None):
     d.add_argument("--port", type=int, default=8050)
     sub.add_parser("report")
     sub.add_parser("reset-killswitch")
+    sub.add_parser("backup", help="nu een back-up maken van de database en parameters")
     sub.add_parser("pages-publish", help="dashboard-status 1x naar GitHub Pages pushen (eerste keer: inloggen)")
     args = ap.parse_args(argv)
     _setup_logging(args.verbose, getattr(args, "logfile", None))
     cfg = load_config(args.config)
     {"analyze": cmd_analyze, "run": cmd_run, "backtest": cmd_backtest,
      "report": cmd_report, "reset-killswitch": cmd_reset, "dashboard": cmd_dashboard,
-     "pages-publish": cmd_pages_publish}[args.cmd](cfg, args)
+     "pages-publish": cmd_pages_publish, "backup": cmd_backup}[args.cmd](cfg, args)
 
 
 if __name__ == "__main__":

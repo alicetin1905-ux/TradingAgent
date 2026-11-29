@@ -114,6 +114,27 @@ Gebouwd met TradingView Lightweight Charts™ (Apache 2.0, meegeleverd in `stati
 
 Het dashboard leest alleen; het kan niets aan de bot veranderen. Het luistert standaard alleen op je eigen computer. Met `--host 0.0.0.0` open je het ook op je telefoon via je wifi (`http://<ip-van-je-pc>:8050`). Doe dat alleen op je eigen netwerk.
 
+### Weekrapport
+
+Op de detailpagina van de Review Agent (klik op de tegel) staat onderaan het weekrapport, met
+tabbladen *Deze week* (lopend) en *Vorige week*. Op maandag staat vorige week standaard open. Het toont:
+- de PnL per dag en het aantal trades;
+- winrate, gemiddelde R en fees;
+- de beste en de slechtste trade;
+- elke bijsturing van de Review Agent, met het effect: de gemiddelde R van de 10 trades vóór de
+  wijziging tegenover die erna. Het oordeel is *beter*, *slechter*, *gelijk* of *te weinig data*.
+
+### Dagelijkse back-up
+
+De bot kopieert elke dag `trading.db` en `strategy_params.json` naar **iCloud Drive → TradingAgent-backup**.
+Zonder iCloud komt de kopie in `data/backups`. De laatste 14 dagen blijven bewaard; dat stel je in onder
+`backup:` in `config.yaml`.
+
+Nu meteen een back-up maken: `.venv/bin/python -m tradingagent backup`.
+
+Terugzetten: stop de bot (`./scripts/install_macos.sh --stop`), kopieer het gewenste bestand naar
+`data/trading.db` en start de bot opnieuw met `./scripts/install_macos.sh`.
+
 ### Dashboard live volgen op GitHub Pages
 
 Dan zie je het dashboard overal: `https://alicetin1905-ux.github.io/TradingAgent/`.
