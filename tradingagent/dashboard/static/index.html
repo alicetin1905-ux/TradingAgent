@@ -193,25 +193,14 @@ header{position:relative;z-index:2;display:flex;align-items:center;gap:20px;flex
   #banner{margin:12px 16px 0}
 }
 /* ---------- BTC-grafiek met aantekeningen ---------- */
-.pchart{display:block;width:100%;height:92px;border-radius:10px;background:rgba(255,255,255,.02);border:1px solid rgba(255,255,255,.05);overflow:visible}
-body.focus .pchart, .pchart.mid{height:200px}
-.openchart{font-family:var(--mono);font-size:9.5px;letter-spacing:.14em;color:var(--chart);text-decoration:none;opacity:.8}
-.openchart:hover{opacity:1;text-decoration:underline}
 .tvbtn{display:inline-flex;align-items:center;gap:8px;font-family:var(--mono);font-size:11px;letter-spacing:.14em;text-transform:uppercase;
   text-decoration:none;color:var(--chart);padding:8px 13px;border-radius:9px;border:1px solid rgba(34,211,238,.45);
   background:rgba(34,211,238,.08);box-shadow:0 0 18px -6px var(--chart)}
 .tvbtn:hover{background:rgba(34,211,238,.16)}
-.pchart .ax{font-family:var(--mono);font-size:9.5px;fill:var(--muted)}
-.pchart .lvl{font-family:var(--mono);font-size:9px;letter-spacing:.06em}
-.pchart .mk{cursor:default}
-.pchart .mk text{font-family:var(--mono);font-size:10px;font-weight:700;fill:#04060c;pointer-events:none}
-.pchart .mkring{fill:none;stroke-width:1.5;animation:mkping 1.8s ease-out infinite;transform-box:fill-box;transform-origin:center}
-@keyframes mkping{0%{opacity:.9;transform:scale(1)}100%{opacity:0;transform:scale(2.2)}}
 .tabs{display:inline-flex;gap:4px}
 .tabs button{font-family:var(--mono);font-size:9.5px;letter-spacing:.12em;padding:3px 9px;border-radius:6px;cursor:pointer;
   color:var(--muted);background:rgba(255,255,255,.03);border:1px solid rgba(255,255,255,.08)}
 .tabs button.on{color:var(--chart);border-color:color-mix(in srgb,var(--chart) 60%,transparent);background:color-mix(in srgb,var(--chart) 12%,transparent)}
-.note1{font-family:var(--mono);font-size:10.5px;color:var(--muted);margin-top:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .notes{display:grid;gap:6px;margin-top:10px}
 .note{display:grid;grid-template-columns:24px 92px 92px minmax(0,1fr);align-items:center;gap:10px;padding:7px 10px;border-radius:9px;
   background:rgba(255,255,255,.025);border:1px solid rgba(255,255,255,.06);font-family:var(--mono);font-size:11.5px}
@@ -219,7 +208,18 @@ body.focus .pchart, .pchart.mid{height:200px}
 .note .no{width:20px;height:20px;border-radius:50%;display:grid;place-items:center;font-size:10px;font-weight:700;color:#04060c}
 .note .t,.note .k{color:var(--muted);font-size:10.5px}
 .note .k{text-transform:uppercase;letter-spacing:.1em;font-size:9.5px}
-@media (max-width:860px){ .pchart{height:150px} .note{grid-template-columns:22px 1fr;gap:4px 8px} .note .k{display:none} .note .x{grid-column:1 / span 2} }
+@media (max-width:860px){ .note{grid-template-columns:22px 1fr;gap:4px 8px} .note .k{display:none} .note .x{grid-column:1 / span 2} }
+
+/* ---------- live chart onderaan ---------- */
+#tvsec{position:relative;z-index:1;max-width:1400px;margin:0 auto 48px;padding:0 28px}
+.tvhead{display:flex;justify-content:space-between;align-items:center;gap:12px;margin:0 4px 10px;font-family:var(--mono);font-size:10px;
+  letter-spacing:.2em;text-transform:uppercase;color:var(--muted)}
+.tvhead a{color:var(--chart);text-decoration:none}
+.tvhead a:hover{text-decoration:underline}
+#tv{display:block;width:100%;height:820px;border:0;border-radius:16px;background:rgba(10,16,32,.5);
+  box-shadow:0 0 0 1px rgba(34,211,238,.18),0 20px 60px -20px rgba(0,0,0,.8)}
+body.focus #tvsec{display:none}
+@media (max-width:860px){ #tvsec{padding:0 16px} #tv{height:1250px} }
 
 /* ---------- compact overzicht (desktop) + detailpagina per agent ---------- */
 .cmp{display:none}
@@ -279,7 +279,7 @@ body.focus .list{max-height:none!important}
   </div>
   <span class="badge" id="h-mode" style="color:var(--warn)">—</span>
   <div class="spacer"></div>
-  <a class="tvbtn" href="chart.html" title="TradingView-achtige BTC-grafiek met de aantekeningen van de Chart Agent">
+  <a class="tvbtn" href="#tvsec" id="tvbtn" title="TradingView-achtige BTC-grafiek met de aantekeningen van de Chart Agent">
     <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 19V5M4 19h16"/><path d="M8 15V9M12 17V7M16 13V8M20 11V6"/></svg>BTC Chart</a>
   <div class="hstat"><span class="k">BTC prijs</span><span class="v" id="h-price">—</span></div>
   <div class="hstat"><span class="k">Equity</span><span class="v" id="h-eq">—</span></div>
@@ -336,11 +336,8 @@ body.focus .list{max-height:none!important}
     </div>
     <div class="sec cmp"><span>Timeframes</span><b>score</b></div>
     <div class="tfmini cmp" id="c-tfmini"></div>
-    <div class="sec"><span>BTC-grafiek · aantekeningen Chart Agent</span>
-      <a class="openchart" href="chart.html" data-nav>volledige chart ↗</a></div>
-    <svg class="pchart" id="c-mini"></svg>
-    <div class="note1 cmp" id="c-note1"></div>
-    <div class="notes xtra" id="c-notes"></div>
+    <div class="sec xtra"><span>Aantekeningen op de chart</span><b>laatste 5 · 1 = nieuwste</b></div>
+    <div class="notes xtra" id="c-notes" style="margin-top:0"></div>
     <div class="sec xtra"><span>Timeframes</span><b>score · gewicht · RSI</b></div>
     <div class="tfgrid xtra" id="c-tfs"></div>
     <div class="sec xtra"><span>Futures- &amp; nieuws-sentiment</span><b id="c-fut-w"></b></div>
@@ -441,6 +438,10 @@ body.focus .list{max-height:none!important}
     </div>
   </section>
 </main>
+<section id="tvsec">
+  <div class="tvhead"><span>BTC-chart · live · aantekeningen Chart Agent</span><a href="chart.html" target="_blank" rel="noopener">volledig scherm ↗</a></div>
+  <iframe id="tv" src="chart.html?embed=1" title="BTC-chart" loading="lazy"></iframe>
+</section>
 <div id="tip"></div>
 
 <script>
@@ -828,89 +829,17 @@ function renderLinks(s){
 }
 
 /* ---------- BTC-grafiek met aantekeningen ---------- */
-const TFMS = {"15m": 900e3, "1h": 3600e3, "4h": 14400e3};
 const NOTE_COL = {long: "#34d399", short: "#fb7185"};
 const KIND_LBL = {signaal: "signaal", regime: "regime", momentum: "momentum", niveau: "niveau", rsi: "RSI",
                   liquiditeit: "liquiditeit", macro: "macro"};
 const noteCol = n => NOTE_COL[n.dir] || (n.kind === "macro" ? "#fbbf24" : "#a78bfa");
-function renderPriceCharts(c, e){
+function renderPriceCharts(c){
   const notes = (c.notes || []).slice(-5).reverse();   // nieuwste = 1
-  const cs = c.candles || {};
-  const focus = document.body.classList.contains("focus");
-  drawPrice($("c-mini"), (cs["15m"] || []).slice(focus ? -96 : -64), "15m", notes, c, e, !focus);
-  const n1 = notes[0];
-  $("c-note1").innerHTML = n1 ? `<span style="color:${noteCol(n1)}">●1</span> ${esc(tm(n1.ts).slice(0,5))} · ${esc(n1.text)}`
-                              : "Nog geen aantekeningen: de Chart Agent schrijft er een bij zodra er iets gebeurt";
   $("c-notes").innerHTML = notes.length ? notes.map((n, i) => `<div class="note ${i === 0 ? "new" : ""}">
       <span class="no" style="background:${noteCol(n)}">${i + 1}</span><span class="t">${esc(dt(n.ts))}</span>
       <span class="k">${esc(KIND_LBL[n.kind] || n.kind)}</span><span class="x">${esc(n.text)}</span></div>`).join("")
     : `<div class="empty">Nog geen aantekeningen. De Chart Agent noteert regimewissels, omslag van momentum, gebroken niveaus,
        RSI-extremen, liquidatieclusters, macro-events en signalen. Alleen de laatste 5 blijven staan.</div>`;
-}
-function drawPrice(svg, rows, tf, notes, c, e, mini){
-  const W = svg.clientWidth, H = svg.clientHeight;
-  if (!W || !H) return;
-  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
-  if (!rows.length){ svg.innerHTML = `<text x="${W/2}" y="${H/2}" class="ax" text-anchor="middle">nog geen candles</text>`; return; }
-  const padL = 8, padR = mini ? 52 : 66, padT = mini ? 8 : 14, padB = mini ? 8 : 22;
-  let lo = Math.min(...rows.map(r => r[3])), hi = Math.max(...rows.map(r => r[2]));
-  const pos = e?.position, lines = [];
-  if (!mini){
-    if (pos){ lines.push(["entry", pos.entry_price, "#e2e8ff"], ["SL", pos.stop_loss, "#fb7185"], ["TP", pos.take_profit, "#34d399"]); }
-    else if (c.entry && c.direction !== "none"){ lines.push(["signaal entry", c.entry, "#e2e8ff"], ["SL", c.stop_loss, "#fb7185"], ["TP", c.take_profit, "#34d399"]); }
-    lines.forEach(l => { if (l[1] && Math.abs(l[1] / c.price - 1) < .04){ lo = Math.min(lo, l[1]); hi = Math.max(hi, l[1]); } });
-  }
-  const span = (hi - lo) || 1; lo -= span * .06; hi += span * .06;
-  const iw = W - padL - padR, ih = H - padT - padB, bw = iw / rows.length;
-  const X = i => padL + (i + .5) * bw, Y = p => padT + (hi - p) / (hi - lo) * ih;
-  let g = "";
-  // raster + prijsas
-  const ticks = mini ? 3 : 6, stepP = (hi - lo) / ticks;
-  for (let k = 0; k <= ticks; k++){ const p = lo + stepP * k, y = Y(p);
-    g += `<line x1="${padL}" x2="${W - padR}" y1="${y}" y2="${y}" stroke="rgba(255,255,255,.04)"/>`;
-    if (!mini || k % 3 === 0) g += `<text x="${W - padR + 6}" y="${y + 3}" class="ax">${Math.round(p).toLocaleString("en-US")}</text>`; }
-  if (!mini){   // tijdas
-    const every = Math.max(1, Math.round(rows.length / (W < 520 ? 4 : 6)));
-    rows.forEach((r, i) => { if (i % every === 0) g += `<text x="${X(i)}" y="${H - 6}" class="ax" text-anchor="middle">${
-      esc(tf === "4h" ? dt(r[0]).split(" ")[0] : tm(r[0]).slice(0, 5))}</text>`; });
-    // niveaus (dag high/low, weekopening) als ze in beeld vallen
-    (c.levels || []).filter(L => L.kind !== "rond" && L.price > lo && L.price < hi).forEach(L => { const y = Y(L.price);
-      g += `<line x1="${padL}" x2="${W - padR}" y1="${y}" y2="${y}" stroke="rgba(34,211,238,.35)" stroke-dasharray="2 5"/>
-            <text x="${padL + 4}" y="${y - 4}" class="lvl" fill="rgba(34,211,238,.75)">${esc(L.name)} ${usd(L.price, 0)}</text>`; });
-    // EMA 20
-    let ema = null; const k2 = 2 / 21, pts = rows.map((r, i) => { ema = ema == null ? r[4] : r[4] * k2 + ema * (1 - k2); return `${X(i).toFixed(1)},${Y(ema).toFixed(1)}`; });
-    g += `<polyline points="${pts.join(" ")}" fill="none" stroke="rgba(167,139,250,.7)" stroke-width="1.3"/>`;
-  }
-  // candles
-  const bodyW = Math.max(1, Math.min(14, bw * .62));
-  rows.forEach((r, i) => { const [t, o, h, l, cl] = r, up = cl >= o, col = up ? "#34d399" : "#fb7185", x = X(i);
-    const y1 = Y(Math.max(o, cl)), y2 = Y(Math.min(o, cl));
-    g += `<line x1="${x}" x2="${x}" y1="${Y(h)}" y2="${Y(l)}" stroke="${col}" stroke-width="1" opacity=".8"/>`
-       + `<rect x="${x - bodyW / 2}" y="${y1}" width="${bodyW}" height="${Math.max(1, y2 - y1)}" fill="${up ? col : col}" fill-opacity="${up ? .85 : .9}" rx="1"/>`; });
-  // positie / signaal
-  lines.forEach(([name, p, col]) => { if (!p || p < lo || p > hi) return; const y = Y(p);
-    g += `<line x1="${padL}" x2="${W - padR}" y1="${y}" y2="${y}" stroke="${col}" stroke-width="1" stroke-dasharray="6 4" opacity=".8"/>
-          <text x="${W - padR - 4}" y="${y - 4}" class="lvl" text-anchor="end" fill="${col}">${esc(name)} ${usd(p, 0)}</text>`; });
-  // actuele prijs
-  const last = rows[rows.length - 1][4], yl = Y(last), lc = last >= rows[rows.length - 1][1] ? "#34d399" : "#fb7185";
-  g += `<line x1="${padL}" x2="${W - padR}" y1="${yl}" y2="${yl}" stroke="${lc}" stroke-width="1" stroke-dasharray="1 3"/>
-        <rect x="${W - padR + 2}" y="${yl - 8}" width="${padR - 4}" height="16" rx="3" fill="${lc}"/>
-        <text x="${W - padR + 6}" y="${yl + 3.5}" class="ax" style="fill:#04060c;font-weight:700">${Math.round(last).toLocaleString("en-US")}</text>`;
-  svg.innerHTML = g;
-  // aantekeningen: genummerd, nieuwste = 1 (met pulserende ring)
-  const t0 = rows[0][0], step = TFMS[tf] || 900e3, NS = "http://www.w3.org/2000/svg";
-  notes.slice().reverse().forEach(n => {
-    const i = notes.indexOf(n), idx = Math.floor((n.ts - t0) / step);
-    if (idx < 0) return;   // valt buiten het zichtbare venster
-    const x = X(Math.min(idx, rows.length - 1)), y = Math.max(padT + 8, Math.min(H - padB - 8, Y(Math.max(lo, Math.min(hi, n.price))))), col = noteCol(n);
-    const r = mini ? 7 : 9, mk = document.createElementNS(NS, "g"); mk.setAttribute("class", "mk");
-    mk.innerHTML = (i === 0 ? `<circle cx="${x}" cy="${y}" r="${r}" class="mkring" stroke="${col}"/>` : "")
-      + `<line x1="${x}" x2="${x}" y1="${y + r}" y2="${H - padB}" stroke="${col}" stroke-opacity=".25" stroke-dasharray="2 3"/>`
-      + `<circle cx="${x}" cy="${y}" r="${r}" fill="${col}" stroke="#04060c" stroke-width="1.5"/>`
-      + `<text x="${x}" y="${y + 3.5}" text-anchor="middle">${i + 1}</text>`;
-    bindTip(mk, () => [["Aantekening", "#" + (i + 1) + " · " + (KIND_LBL[n.kind] || n.kind)], ["Tijd", dt(n.ts)], ["Prijs", usd(n.price, 0)], ["", n.text]]);
-    svg.appendChild(mk);
-  });
 }
 
 /* ---------- loop ---------- */
@@ -934,12 +863,13 @@ async function tick(){
     if (s.error){ banner.style.display = "block"; banner.textContent = "⚠ " + s.error; return; }
     banner.style.display = "none";
     lastState = s; renderHeader(s); renderChart(s.chart); renderExec(s.execution, s); renderReview(s);
-    if (s.chart) renderPriceCharts(s.chart, s.execution);
+    if (s.chart) renderPriceCharts(s.chart);
+    window.__dashState = s;   // de ingebedde chart leest de botstatus hier (geen extra GitHub-verzoeken)
     drawLinks(); renderLinks(s); prev = s;
   } catch(err){ const b = $("banner"); b.style.display = "block"; b.textContent = "⚠ Geen verbinding met " + (PAGES ? "GitHub" : "de dashboard-server") + " (" + err.message + ")";
     $("h-dot").className = "dot off"; $("h-live").textContent = "GEEN VERBINDING"; }
 }
-addEventListener("resize", () => requestAnimationFrame(() => { drawLinks(); if (lastState?.chart) renderPriceCharts(lastState.chart, lastState.execution); }));
+addEventListener("resize", () => requestAnimationFrame(drawLinks));
 new ResizeObserver(() => requestAnimationFrame(drawLinks)).observe($("stage"));
 /* ---------- overzicht <-> detailpagina (#chart, #exec, #review) ---------- */
 const DESKTOP = matchMedia("(min-width:1101px)");
@@ -949,7 +879,6 @@ function applyFocus(){
   document.body.classList.toggle("focus", !!id);
   Object.values(PAGE_OF).forEach(t => $(t).classList.toggle("focused", t === id));
   window.scrollTo(0, 0); hideTip();
-  if (lastState?.chart) requestAnimationFrame(() => renderPriceCharts(lastState.chart, lastState.execution));
   requestAnimationFrame(drawLinks);
 }
 function overview(){ if (location.hash) history.pushState(null, "", location.pathname + location.search); applyFocus(); }
@@ -962,6 +891,9 @@ document.querySelectorAll(".tile").forEach(t => t.addEventListener("click", ev =
 addEventListener("hashchange", applyFocus);
 addEventListener("popstate", applyFocus);
 addEventListener("keydown", e => { if (e.key === "Escape" && document.body.classList.contains("focus")) overview(); });
+$("tvbtn").addEventListener("click", ev => { ev.preventDefault();
+  if (document.body.classList.contains("focus")) overview();
+  requestAnimationFrame(() => $("tvsec").scrollIntoView({behavior: "smooth", block: "start"})); });
 applyFocus();
 tick(); setInterval(tick, POLL_MS);
 </script>

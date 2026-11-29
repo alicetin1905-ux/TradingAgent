@@ -84,9 +84,8 @@ De lijnen tussen de tegels lichten op als er echt iets gebeurt:
 - een gesloten trade (Execution → Review);
 - een parameteraanpassing (Review → Chart).
 
-**BTC-grafiek met aantekeningen:** de Chart Agent-tegel toont een candlestick-grafiek (15m; op de
-detailpagina ook 1u en 4u, met EMA 20, dag high/low, weekopening en entry/SL/TP). Terwijl hij de markt
-leest schrijft de Chart Agent korte aantekeningen op de grafiek:
+**Aantekeningen op de chart:** terwijl hij de markt leest, schrijft de Chart Agent korte aantekeningen op de chart
+(onderaan het dashboard en op de detailpagina van de Chart Agent):
 - regimewissel;
 - momentum dat draait;
 - een gebroken niveau;
@@ -97,7 +96,7 @@ leest schrijft de Chart Agent korte aantekeningen op de grafiek:
 
 Alleen de laatste 5 blijven staan: nummer 1 is de nieuwste, en bij een nieuwe aantekening valt de oudste weg.
 
-**Volledige chart (TradingView-stijl):** klik op **BTC Chart** rechtsboven, of open `/chart.html`.
+**Live chart (TradingView-stijl):** staat onderaan het dashboard. De knop **BTC Chart** rechtsboven springt ernaartoe; voor volledig scherm open je `/chart.html`.
 - Live candles van OKX via websocket. Lukt dat niet, dan haalt de pagina ze elke 3 seconden op.
 - Timeframes 1m, 5m, 15m, 1u, 4u, 1D en 1W.
 - Zoomen met scroll of knijpen, en naar links slepen voor meer historie.
