@@ -26,7 +26,7 @@ fi
 
 # 1. Python 3.10 of nieuwer zoeken (de macOS-standaard 3.9 is te oud)
 PY=""
-for c in python3.13 python3.12 python3.11 python3.10 python3; do
+for c in python3.14 /Library/Frameworks/Python.framework/Versions/3.14/bin/python3.14 python3.13 python3.12 python3.11 python3.10 python3; do
   if command -v "$c" >/dev/null 2>&1 && "$c" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)'; then
     PY="$(command -v "$c")"; break
   fi
