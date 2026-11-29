@@ -6,6 +6,7 @@ import os
 import time
 
 import ccxt
+import numpy as np
 import pandas as pd
 
 from .config import TIMEFRAMES, ExchangeConfig
@@ -271,13 +272,25 @@ class HistoricalMarketData(MarketData):
         self.data = data
         self.fut = futures or {}
         self.clock_ms = 0
+        # tijdstempels als numpy-array: zoeken met searchsorted i.p.v. elke stap de hele tabel filteren
+        # (maakt backtests over jaren haalbaar)
+        self._ts = {tf: df["ts"].to_numpy() for tf, df in data.items()}
+        oi = self.fut.get("oi")
+        self._oi_ts = oi["ts"].to_numpy() if oi is not None and len(oi) else None
+
+    def _end(self, tf: str, now_ms: int) -> int:
+        """Aantal candles van `tf` dat op tijdstip now gesloten is."""
+        return int(np.searchsorted(self._ts[tf], now_ms - TF_MS[tf], side="right"))
 
     def futures(self, now_ms: int) -> dict | None:
         return futures_snapshot(self.fut, now_ms) or None if self.fut else None
 
     def oi_history(self, now_ms: int) -> tuple[pd.DataFrame | None, float]:
         oi = self.fut.get("oi")
-        return (oi[oi["ts"] <= now_ms] if oi is not None else None), float(self.fut.get("contract_size", 1.0))
+        if oi is None:
+            return None, float(self.fut.get("contract_size", 1.0))
+        end = int(np.searchsorted(self._oi_ts, now_ms, side="right")) if self._oi_ts is not None else 0
+        return oi.iloc[:end], float(self.fut.get("contract_size", 1.0))
 
     def funding_rate_at(self, ts_ms: int) -> float | None:
         f = self.fut.get("funding")
@@ -290,7 +303,11 @@ class HistoricalMarketData(MarketData):
         return self.clock_ms
 
     def frames(self, now_ms: int) -> dict[str, pd.DataFrame]:
-        return {tf: closed_only(df, tf, now_ms).tail(400) for tf, df in self.data.items()}
+        out = {}
+        for tf, df in self.data.items():
+            end = self._end(tf, now_ms)
+            out[tf] = df.iloc[max(0, end - 400):end]
+        return out
 
     def candles(self, tf: str, since_ms: int, until_ms: int) -> pd.DataFrame:
         df = self.data[tf]
@@ -298,8 +315,8 @@ class HistoricalMarketData(MarketData):
         return closed_only(df, tf, min(until_ms, self.clock_ms))
 
     def last_price(self, now_ms: int) -> float:
-        df = closed_only(self.data["1m"], "1m", now_ms)
-        return float(df["close"].iloc[-1])
+        end = self._end("1m", now_ms)
+        return float(self.data["1m"]["close"].iloc[end - 1])
 
 
 def download_history(exchange: ccxt.Exchange, symbol: str, start_ms: int, end_ms: int) -> dict[str, pd.DataFrame]:
