@@ -19,6 +19,17 @@ from ..config import Config
 
 log = logging.getLogger(__name__)
 STATIC = Path(__file__).parent / "static"
+# bestanden voor "Voeg toe aan Dock" / beginscherm (web-app)
+STATIC_FILES = {
+    "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"),
+    "/icon.svg": ("icon.svg", "image/svg+xml"),
+    "/icon-192.png": ("icon-192.png", "image/png"),
+    "/icon-512.png": ("icon-512.png", "image/png"),
+    "/icon-maskable-512.png": ("icon-maskable-512.png", "image/png"),
+    "/apple-touch-icon.png": ("apple-touch-icon.png", "image/png"),
+    "/apple-touch-icon-precomposed.png": ("apple-touch-icon.png", "image/png"),
+    "/favicon.ico": ("icon-192.png", "image/png"),
+}
 
 
 def _connect(db_path: Path) -> sqlite3.Connection:
@@ -106,8 +117,9 @@ def build_state(cfg: Config, db_path: Path) -> dict:
             "meta": {"exchange": cfg.exchange.id, "symbol": cfg.exchange.symbol, "mode": cfg.exchange.mode,
                      "heartbeat": _kv(conn, "heartbeat"),
                      "schedule": {"min": cfg.schedule.min_trades_per_day, "max": cfg.schedule.max_trades_per_day,
-                                  "force_hour": cfg.schedule.force_after_hour_utc,
-                                  "last_call_hour": cfg.schedule.last_call_hour_utc}},
+                                  "force_hour": cfg.schedule.force_after_hour,
+                                  "last_call_hour": cfg.schedule.last_call_hour},
+                     "timezone": cfg.schedule.timezone},
             "chart": _kv(conn, "chart_state"),
             "execution": _kv(conn, "execution_state"),
             "quota": _kv(conn, "quota_state"),
@@ -141,6 +153,9 @@ def make_handler(cfg: Config, db_path: Path):
             path = self.path.split("?")[0]
             if path in ("/", "/index.html"):
                 self._send(200, (STATIC / "index.html").read_bytes(), "text/html; charset=utf-8")
+            elif path in STATIC_FILES:
+                fname, ctype = STATIC_FILES[path]
+                self._send(200, (STATIC / fname).read_bytes(), ctype)
             elif path == "/api/state":
                 try:
                     body = json.dumps(build_state(cfg, db_path), default=str).encode()

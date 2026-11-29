@@ -4,6 +4,15 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Agent Command Center</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/svg+xml" href="icon.svg">
+<link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="theme-color" content="#04060c">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="TradingAgent">
 <style>
 :root{
   --bg:#04060c; --bg2:#070b16; --panel:rgba(10,16,32,.72); --line:rgba(120,160,255,.14);
@@ -196,7 +205,7 @@ header{position:relative;z-index:2;display:flex;align-items:center;gap:20px;flex
   <div class="spacer"></div>
   <div class="hstat"><span class="k">BTC prijs</span><span class="v" id="h-price">—</span></div>
   <div class="hstat"><span class="k">Equity</span><span class="v" id="h-eq">—</span></div>
-  <div class="hstat"><span class="k">UTC</span><span class="v" id="h-clock">—</span></div>
+  <div class="hstat"><span class="k" id="h-tzl">Tijd</span><span class="v" id="h-clock">—</span></div>
   <div class="live"><span class="dot" id="h-dot"></span><span id="h-live">VERBINDEN…</span></div>
 </header>
 <div id="banner"></div>
@@ -354,7 +363,16 @@ const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt
 function ago(ms, now){ if(!ms) return "—"; const s = Math.max(0, Math.round((now - ms)/1000));
   if (s < 60) return s + "s geleden"; if (s < 3600) return Math.round(s/60) + " min geleden";
   if (s < 86400) return Math.round(s/3600) + " u geleden"; return Math.round(s/86400) + " d geleden"; }
-const dt = ms => ms ? new Date(ms).toLocaleString("nl-NL",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"}) : "—";
+let TZ = "Europe/Brussels";
+function tzParts(ms){   // IANA-naam via Intl; vaste afwijking ("+01:00", "UTC+1") handmatig
+  const m = /^(?:UTC|GMT)?\s*([+-])(\d{1,2})(?::?(\d{2}))?$/i.exec(TZ || "");
+  if (m){ const off = (m[1] === "+" ? 1 : -1) * (parseInt(m[2]) * 60 + parseInt(m[3] || "0"));
+    const d = new Date(ms + off * 60000); return {d, opts: {timeZone: "UTC"}}; }
+  return {d: new Date(ms), opts: {timeZone: TZ}};
+}
+function fmtTZ(ms, o){ const {d, opts} = tzParts(ms); try { return d.toLocaleString("nl-NL", {...o, ...opts}); } catch(e){ return new Date(ms).toLocaleString("nl-NL", o); } }
+const tm = ms => fmtTZ(ms, {hour:"2-digit", minute:"2-digit", second:"2-digit", hour12:false});
+const dt = ms => ms ? fmtTZ(ms, {day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit", hour12:false}) : "—";
 const LABELS = {stop_te_krap:"stop te krap", verkeerde_richting:"verkeerde richting", lage_overtuiging:"lage overtuiging",
   tegen_htf_trend:"tegen HTF-trend", te_volatiel:"te volatiel", te_laat_ingestapt:"te laat ingestapt", slechte_timing:"slechte timing",
   zijwaartse_markt:"zijwaartse markt", winst_weggegeven:"winst weggegeven", winst_drempel_terug:"drempel terug",
@@ -376,6 +394,7 @@ function bindTip(el, rowsFn){ el.addEventListener("mouseenter", e => showTip(e, 
 /* ---------- header ---------- */
 function renderHeader(s){
   const m = s.meta || {}, now = s.server_time;
+  if (m.timezone){ TZ = m.timezone; $("h-tzl").textContent = "Tijd (" + (TZ.includes("/") ? TZ.split("/").pop().replace("_", " ") : TZ) + ")"; }
   $("h-sub").textContent = `${(m.symbol||"").replace(":USDT","")} · ${(m.exchange||"").toUpperCase()}`;
   const mode = (m.mode||"").toUpperCase(); const mb = $("h-mode");
   mb.textContent = mode === "LIVE" ? "● LIVE · ECHT GELD" : mode; mb.style.color = mode === "LIVE" ? "var(--short)" : mode === "TESTNET" ? "var(--chart)" : "var(--warn)";
@@ -387,7 +406,7 @@ function renderHeader(s){
   dot.className = "dot" + (age > 600 ? " off" : age > 150 ? " stale" : "");
   $("h-live").textContent = !hb ? "BOT NIET ACTIEF" : age > 600 ? "OFFLINE · " + ago(hb, now) : "LIVE · update " + ago(hb, now);
 }
-setInterval(() => { $("h-clock").textContent = new Date().toISOString().slice(11,19); }, 1000);
+setInterval(() => { $("h-clock").textContent = tm(Date.now()); }, 1000);
 
 /* ---------- chart agent ---------- */
 function arcPath(a0, a1, r=100, cx=120, cy=125){ const p = a => [cx + r*Math.cos(a), cy - r*Math.sin(a)];
@@ -521,13 +540,13 @@ function renderExec(e, s){
   meter("e-day-bar", Math.max(0, -e.day_pnl) / e.day_limit);
   if (e.week_limit) { $("e-week").textContent = `${sgnUsd(e.week_pnl)} / -${usd(e.week_limit, 0)}`;
     meter("e-week-bar", Math.max(0, -(e.week_pnl || 0)) / e.week_limit); }
-  $("e-lev").textContent = `max ${e.max_leverage}× · funding ${e.funding_rate != null ? (e.funding_rate * 100).toFixed(4) + "%" : "—"} · volgende ${e.next_funding ? new Date(e.next_funding).toISOString().slice(11, 16) + " UTC" : "—"}`;
+  $("e-lev").textContent = `max ${e.max_leverage}× · funding ${e.funding_rate != null ? (e.funding_rate * 100).toFixed(4) + "%" : "—"} · volgende ${e.next_funding ? dt(e.next_funding).split(" ").pop() : "—"}`;
   $("e-dd").textContent = `${num(e.drawdown_pct, 1)}% / ${e.max_drawdown_pct}%`;
   meter("e-dd-bar", e.drawdown_pct / e.max_drawdown_pct);
   const q = s.quota || {}, sch = s.meta?.schedule || {min:1,max:3}, n = q.trades_today ?? 0;
   $("e-slots").innerHTML = Array.from({length: sch.max}, (_, i) => `<span class="slot ${i < n ? "on" : ""} ${i < sch.min ? "min" : ""}"></span>`).join("")
     + `<span class="mono muted" style="font-size:11px;margin-left:6px">${n}/${sch.max}</span>`;
-  $("e-quota-txt").textContent = q.quota_full ? "quotum vol" : q.cooldown ? "cooldown" : q.last_call ? "last call" : q.need_minimum ? "dagminimum actief" : `min ${sch.min} · max ${sch.max}`;
+  $("e-quota-txt").textContent = q.quota_full ? "quotum vol" : q.cooldown ? "cooldown" : q.last_call ? "last call" : q.need_minimum ? "dagminimum actief" : `min ${sch.min} · max ${sch.max} · dag start 00:00`;
   const p = e.position, box = $("e-pos");
   if (!p){ box.innerHTML = `<div class="empty">Geen open positie · wacht op een signaal van de Chart Agent</div>`; $("e-pos-age").textContent = ""; return; }
   const long = p.side === "long", price = e.price ?? p.entry_price;

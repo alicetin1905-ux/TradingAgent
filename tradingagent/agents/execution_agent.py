@@ -18,16 +18,18 @@ from .chart_agent import Signal
 log = logging.getLogger(__name__)
 
 
-def day_start_ms(now_ms: int) -> int:
-    d = datetime.fromtimestamp(now_ms / 1000, tz=timezone.utc)
-    return int(datetime(d.year, d.month, d.day, tzinfo=timezone.utc).timestamp() * 1000)
+def day_start_ms(now_ms: int, tz=timezone.utc) -> int:
+    """Middernacht van vandaag in tijdzone `tz`."""
+    d = datetime.fromtimestamp(now_ms / 1000, tz=tz)
+    return int(datetime(d.year, d.month, d.day, tzinfo=tz).timestamp() * 1000)
 
 
-def week_start_ms(now_ms: int) -> int:
-    """Maandag 00:00 UTC van de huidige week."""
-    d = day_start_ms(now_ms)
-    weekday = datetime.fromtimestamp(d / 1000, tz=timezone.utc).weekday()
-    return d - weekday * 86_400_000
+def week_start_ms(now_ms: int, tz=timezone.utc) -> int:
+    """Maandag 00:00 van de huidige week in tijdzone `tz`."""
+    d = datetime.fromtimestamp(now_ms / 1000, tz=tz)
+    monday = d.date().toordinal() - d.weekday()
+    m = datetime.fromordinal(monday)
+    return int(datetime(m.year, m.month, m.day, tzinfo=tz).timestamp() * 1000)
 
 
 def next_funding_ms(now_ms: int, interval_h: float = 8.0) -> int:
@@ -36,8 +38,10 @@ def next_funding_ms(now_ms: int, interval_h: float = 8.0) -> int:
 
 
 class ExecutionAgent:
-    def __init__(self, risk: RiskConfig, broker: Broker, storage: Storage, mode: str, review_delay_ms: int):
+    def __init__(self, risk: RiskConfig, broker: Broker, storage: Storage, mode: str, review_delay_ms: int,
+                 tz=timezone.utc):
         self.risk = risk
+        self.tz = tz            # tijdzone van de handelsdag en -week
         self.broker = broker
         self.storage = storage
         self.mode = mode
@@ -107,14 +111,14 @@ class ExecutionAgent:
             log.error("Max drawdown bereikt: balans %.2f vs piek %.2f. Handel gestopt.", balance, peak)
             return False, "max drawdown bereikt - kill switch geactiveerd", 0.0
 
-        today = day_start_ms(now_ms)
+        today = day_start_ms(now_ms, self.tz)
         day_pnl = self.storage.realized_pnl_since(today)
         day_start_balance = balance - day_pnl
         day_limit = r.max_daily_loss_usd if r.max_daily_loss_usd > 0 else day_start_balance * r.max_daily_loss_pct / 100
         day_budget = day_limit + day_pnl          # wat er vandaag nog verloren mag worden
         if day_budget <= 0:
             return False, f"dagverlieslimiet bereikt ({day_pnl:.2f} van -{day_limit:.2f})", 0.0
-        week_pnl = self.storage.realized_pnl_since(week_start_ms(now_ms))
+        week_pnl = self.storage.realized_pnl_since(week_start_ms(now_ms, self.tz))
         week_budget = r.max_weekly_loss_usd + week_pnl if r.max_weekly_loss_usd > 0 else float("inf")
         if week_budget <= 0:
             return False, f"weekverlieslimiet bereikt ({week_pnl:.2f} van -{r.max_weekly_loss_usd:.2f})", 0.0
@@ -172,7 +176,7 @@ class ExecutionAgent:
         eq = self.equity()
         peak = max(self._stored_peak() or eq, eq)
         pct, why = self.risk_pct(eq, peak)
-        day_pnl = self.storage.realized_pnl_since(day_start_ms(now_ms))
+        day_pnl = self.storage.realized_pnl_since(day_start_ms(now_ms, self.tz))
         day_limit = r.max_daily_loss_usd if r.max_daily_loss_usd > 0 else (eq - day_pnl) * r.max_daily_loss_pct / 100
         open_t = self.storage.open_trade()
         pos = None
@@ -198,7 +202,7 @@ class ExecutionAgent:
             "max_drawdown_pct": r.max_drawdown_pct, "risk_pct": pct,
             "risk_usd": round(eq * pct / 100, 2), "risk_reason": why,
             "day_pnl": round(day_pnl, 2), "day_limit": round(day_limit, 2),
-            "week_pnl": round(self.storage.realized_pnl_since(week_start_ms(now_ms)), 2),
+            "week_pnl": round(self.storage.realized_pnl_since(week_start_ms(now_ms, self.tz)), 2),
             "week_limit": r.max_weekly_loss_usd, "funding_rate": self.broker.funding_rate(now_ms),
             "next_funding": next_funding_ms(now_ms, r.funding_interval_hours),
             "max_leverage": r.max_leverage, "halted": bool(self.storage.get_kv("halted")),

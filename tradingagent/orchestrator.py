@@ -38,15 +38,16 @@ class Orchestrator:
 
     def quota_state(self, now_ms: int) -> dict:
         s = self.cfg.schedule
-        today = day_start_ms(now_ms)
+        tz = self.execution.tz
+        today = day_start_ms(now_ms, tz)
         n = len(self.storage.trades_since(today))
-        hour = datetime.fromtimestamp(now_ms / 1000, tz=timezone.utc).hour
+        hour = datetime.fromtimestamp(now_ms / 1000, tz=tz).hour
         last = self.storage.last_entry_time()
         return {
             "trades_today": n,
             "quota_full": n >= s.max_trades_per_day,
-            "need_minimum": n < s.min_trades_per_day and hour >= s.force_after_hour_utc,
-            "last_call": n < s.min_trades_per_day and hour >= s.last_call_hour_utc,
+            "need_minimum": n < s.min_trades_per_day and hour >= s.force_after_hour,
+            "last_call": n < s.min_trades_per_day and hour >= s.last_call_hour,
             "cooldown": last is not None and now_ms - last < s.cooldown_minutes * 60_000,
         }
 
