@@ -22,11 +22,13 @@ log = logging.getLogger(__name__)
 
 def run_backtest(cfg: Config, data: dict[str, pd.DataFrame], start_ms: int, end_ms: int,
                  step_minutes: int = 5, params: StrategyParams | None = None,
-                 learn: bool = True) -> dict:
+                 learn: bool = True, storage_path: str | None = None) -> dict:
     cfg = copy.deepcopy(cfg)
     cfg.exchange.mode = "paper"
     market = HistoricalMarketData(data)
-    storage = Storage(":memory:")
+    if storage_path:
+        Path(storage_path).unlink(missing_ok=True)
+    storage = Storage(storage_path or ":memory:")
     params = copy.deepcopy(params) if params else StrategyParams()
     tmp_params = Path(cfg.data_dir) / "backtest_params.json"
     orch = build(cfg, market=market, storage=storage, params=params, use_llm=False)
@@ -48,6 +50,9 @@ def run_backtest(cfg: Config, data: dict[str, pd.DataFrame], start_ms: int, end_
         ex = orch.execution.broker.close(open_t, end_ms, "backtest_end")
         orch.execution._finalize(open_t, ex)
 
+    if storage_path:   # eindtoestand wegschrijven zodat het dashboard de backtest kan tonen
+        market.clock_ms = end_ms
+        orch.publish_state(end_ms)
     trades = storage.closed_trades()
     stats = orch.review.stats()
     stats.update(

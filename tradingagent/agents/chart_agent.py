@@ -165,6 +165,7 @@ class ChartAgent:
         relaxed = relaxed or last_call
         if last_call:
             thr = min(thr, 0.05)
+        sig.snapshot["threshold"] = round(thr, 4)
         reasons = sig.reasons
         if abs(confluence) < thr:
             reasons.append(f"confluence {confluence:+.3f} onder drempel {thr:.2f}")

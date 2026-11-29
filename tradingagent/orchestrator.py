@@ -31,6 +31,8 @@ class Orchestrator:
         self.execution = execution
         self.review = review
         self._last_status = None
+        self.publish = False      # live: status voor het dashboard wegschrijven
+        self._last_sig = None
 
     def quota_state(self, now_ms: int) -> dict:
         s = self.cfg.schedule
@@ -47,6 +49,34 @@ class Orchestrator:
         }
 
     def step(self, now_ms: int) -> dict:
+        self._last_sig = None
+        result = self._step(now_ms)
+        if self.publish:
+            try:
+                self.publish_state(now_ms, self._last_sig)
+            except Exception:
+                log.exception("Dashboard-status wegschrijven mislukt")
+        return result
+
+    def publish_state(self, now_ms: int, sig=None) -> None:
+        """Schrijft de actuele toestand van de drie agents weg voor het dashboard."""
+        price = self.market.last_price(now_ms)
+        if sig is None:   # Chart Agent blijft ook analyseren als er een positie open staat
+            sig = self.chart.analyze(self.market.frames(now_ms), now_ms, price)
+        snap = sig.snapshot
+        self.storage.set_kv("chart_state", {
+            "ts": now_ms, "price": price, "direction": sig.direction, "confluence": sig.confluence,
+            "agreement": sig.agreement, "confidence": sig.confidence, "reasons": sig.reasons,
+            "forced": sig.forced, "entry": sig.entry, "stop_loss": sig.stop_loss, "take_profit": sig.take_profit,
+            "threshold": snap.get("threshold"), "timeframes": snap.get("timeframes", {}),
+            "weights": self.chart.params.tf_weights, "params_version": self.chart.params.version,
+            "min_agreement": self.chart.params.min_agreement,
+        })
+        self.storage.set_kv("execution_state", self.execution.state(now_ms, price))
+        self.storage.set_kv("quota_state", self.quota_state(now_ms))
+        self.storage.set_kv("heartbeat", now_ms)
+
+    def _step(self, now_ms: int) -> dict:
         result: dict = {"ts": now_ms}
         closed = self.execution.manage(now_ms)
         if closed:
@@ -69,6 +99,7 @@ class Orchestrator:
                                  threshold=p.fallback_threshold if forced else None, relaxed=forced,
                                  last_call=q["last_call"])
         sig.forced = forced
+        self._last_sig = sig
         result["signal"] = {"direction": sig.direction, "confluence": sig.confluence,
                             "reasons": sig.reasons, "forced": forced}
         status = (sig.direction, tuple(sig.reasons[:1]))
