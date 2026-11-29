@@ -192,6 +192,53 @@ header{position:relative;z-index:2;display:flex;align-items:center;gap:20px;flex
   .rgrid > :last-child{grid-column:auto}
   #banner{margin:12px 16px 0}
 }
+/* ---------- compact overzicht (desktop) + detailpagina per agent ---------- */
+.cmp{display:none}
+.back,.open-hint{display:none;font-family:var(--mono);font-size:10.5px;letter-spacing:.14em;text-transform:uppercase}
+.back{align-items:center;gap:6px;padding:6px 12px;border-radius:8px;cursor:pointer;color:var(--text);
+  background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.14)}
+.back:hover{border-color:var(--c);color:var(--c)}
+.open-hint{color:var(--c);opacity:.55;transition:opacity .2s}
+.tfmini{grid-template-columns:repeat(8,minmax(0,1fr));gap:5px}
+.tfmini .c{border-radius:7px;padding:5px 2px 4px;text-align:center;font-family:var(--mono);background:rgba(255,255,255,.03);border:1px solid rgba(255,255,255,.06)}
+.tfmini .c .n{font-size:9.5px;color:var(--muted)}
+.tfmini .c .s{font-size:10.5px;font-weight:700;margin-top:2px}
+.minis.three{grid-template-columns:repeat(3,minmax(0,1fr));margin-top:0}
+@media (min-width:1101px){
+  body:not(.focus) .xtra{display:none!important}
+  body:not(.focus) .cmp{display:block}
+  body:not(.focus) .tfmini.cmp,body:not(.focus) .minis.cmp{display:grid}
+  body:not(.focus) .sec.cmp{display:flex}
+  body:not(.focus) .open-hint{display:inline}
+  body:not(.focus) #stage{max-width:1400px;padding:20px 28px 28px;column-gap:110px;row-gap:54px}
+  body:not(.focus) .tile{cursor:pointer;padding:15px 18px 13px}
+  body:not(.focus) .tile:hover{transform:translateY(-2px);box-shadow:0 0 0 1px var(--c),0 0 40px -10px var(--c),0 20px 60px -20px rgba(0,0,0,.8)}
+  body:not(.focus) .tile:hover .open-hint{opacity:1}
+  body:not(.focus) .th{margin-bottom:10px}
+  body:not(.focus) .ico{width:32px;height:32px}
+  body:not(.focus) .sec{margin:11px 0 6px}
+  body:not(.focus) .gauge{width:175px}
+  body:not(.focus) .kv{gap:4px 12px}
+  body:not(.focus) #c-reasons li:nth-child(n+5){display:none}
+  body:not(.focus) .foot{margin-top:10px;padding-top:8px}
+  body:not(.focus) .equity .big{font-size:28px}
+  body:not(.focus) .spark{height:42px;margin-top:6px}
+  body:not(.focus) .pos{padding:10px 12px}
+  body:not(.focus) .pos .top{margin-bottom:6px}
+  body:not(.focus) #t-review{width:min(100%,1000px)}
+  body:not(.focus) .rgrid{grid-template-columns:190px minmax(0,1fr);gap:22px}
+  body:not(.focus) .ring{width:104px;height:104px}
+  body:not(.focus) .minis{margin-top:8px;gap:6px}
+  body:not(.focus) .mini{padding:6px 8px}
+  body:not(.focus) .strip{height:44px}
+  body:not(.focus) #r-reviews > :nth-child(n+3){display:none}
+}
+body.focus #stage{grid-template-columns:minmax(0,1fr);max-width:1180px;row-gap:0;padding-top:24px}
+body.focus #links{display:none}
+body.focus .tile:not(.focused){display:none}
+body.focus #t-review{grid-column:auto;width:100%}
+body.focus .back{display:inline-flex}
+body.focus .list{max-height:none!important}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
 </head>
@@ -229,6 +276,8 @@ header{position:relative;z-index:2;display:flex;align-items:center;gap:20px;flex
     <div class="th">
       <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 5-6"/></svg></div>
       <div class="tt"><h2>Chart Agent</h2><p>Analyseert 8 timeframes · beslist over entries</p></div>
+      <span class="open-hint">details ↗</span>
+      <button class="back" type="button" data-back>← Overzicht</button>
       <span class="pill" id="c-pill" style="color:var(--muted)">—</span>
     </div>
     <div class="gauge-wrap">
@@ -254,15 +303,17 @@ header{position:relative;z-index:2;display:flex;align-items:center;gap:20px;flex
         <span class="k">Stop / Target</span><span class="v" id="c-sltp">—</span>
       </div>
     </div>
-    <div class="sec"><span>Timeframes</span><b>score · gewicht · RSI</b></div>
-    <div class="tfgrid" id="c-tfs"></div>
-    <div class="sec"><span>Futures- &amp; nieuws-sentiment</span><b id="c-fut-w"></b></div>
-    <div class="tfgrid" id="c-fut"></div>
-    <div class="sec"><span>Liquidatieclusters (geschat)</span><b id="c-liq-n"></b></div>
-    <div id="c-liq" style="display:grid;gap:4px"></div>
-    <div class="sec"><span>Niveaus &amp; macro</span><b id="c-macro-n"></b></div>
-    <div class="chips" id="c-levels" style="margin-top:0"></div>
-    <div class="mono muted" style="font-size:11px;margin-top:8px" id="c-macro"></div>
+    <div class="sec cmp"><span>Timeframes</span><b>score</b></div>
+    <div class="tfmini cmp" id="c-tfmini"></div>
+    <div class="sec xtra"><span>Timeframes</span><b>score · gewicht · RSI</b></div>
+    <div class="tfgrid xtra" id="c-tfs"></div>
+    <div class="sec xtra"><span>Futures- &amp; nieuws-sentiment</span><b id="c-fut-w"></b></div>
+    <div class="tfgrid xtra" id="c-fut"></div>
+    <div class="sec xtra"><span>Liquidatieclusters (geschat)</span><b id="c-liq-n"></b></div>
+    <div class="xtra" id="c-liq" style="display:grid;gap:4px"></div>
+    <div class="sec xtra"><span>Niveaus &amp; macro</span><b id="c-macro-n"></b></div>
+    <div class="chips xtra" id="c-levels" style="margin-top:0"></div>
+    <div class="mono muted xtra" style="font-size:11px;margin-top:8px" id="c-macro"></div>
     <div class="sec"><span>Beslissing</span><b id="c-age"></b></div>
     <ul class="reasons" id="c-reasons"></ul>
     <div class="foot"><span id="c-foot1">—</span><span id="c-foot2">—</span></div>
@@ -273,6 +324,8 @@ header{position:relative;z-index:2;display:flex;align-items:center;gap:20px;flex
     <div class="th">
       <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l8 4v6c0 5-3.5 8.5-8 10-4.5-1.5-8-5-8-10V6z"/><path d="M9 12l2 2 4-4"/></svg></div>
       <div class="tt"><h2>Execution Agent</h2><p>Eigen risicoregels · plaatst orders</p></div>
+      <span class="open-hint">details ↗</span>
+      <button class="back" type="button" data-back>← Overzicht</button>
       <span class="pill" id="e-pill" style="color:var(--long)">—</span>
     </div>
     <div class="equity">
@@ -280,8 +333,14 @@ header{position:relative;z-index:2;display:flex;align-items:center;gap:20px;flex
       <div class="delta" id="e-delta">—</div>
     </div>
     <svg class="spark" id="e-spark" preserveAspectRatio="none"></svg>
-    <div class="sec"><span>Risicobewaking</span><b id="e-lev"></b></div>
-    <div class="meters">
+    <div class="sec cmp"><span>Risico</span><b>volgende trade · dag · drawdown</b></div>
+    <div class="minis three cmp">
+      <div class="mini"><div class="k">Risico</div><div class="v" id="e-m-risk">—</div></div>
+      <div class="mini"><div class="k">Dag</div><div class="v" id="e-m-day">—</div></div>
+      <div class="mini"><div class="k">Drawdown</div><div class="v" id="e-m-dd">—</div></div>
+    </div>
+    <div class="sec xtra"><span>Risicobewaking</span><b id="e-lev"></b></div>
+    <div class="meters xtra">
       <div class="meter"><div class="row"><span>Risico volgende trade</span><span class="mono" id="e-risk">—</span></div>
         <div class="track"><i id="e-risk-bar" style="background:linear-gradient(90deg,#7c3aed,#a78bfa)"></i></div>
         <div class="muted mono" style="font-size:10px;margin-top:5px" id="e-risk-why"></div></div>
@@ -303,6 +362,8 @@ header{position:relative;z-index:2;display:flex;align-items:center;gap:20px;flex
     <div class="th">
       <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/><path d="M8 11h6M11 8v6"/></svg></div>
       <div class="tt"><h2>Review Agent</h2><p>Legt elke trade naast de grafiek · stuurt de Chart Agent bij</p></div>
+      <span class="open-hint">details ↗</span>
+      <button class="back" type="button" data-back>← Overzicht</button>
       <span class="pill" id="r-pill" style="color:var(--review)">—</span>
     </div>
     <div class="rgrid">
@@ -319,8 +380,8 @@ header{position:relative;z-index:2;display:flex;align-items:center;gap:20px;flex
           <div class="mini"><div class="k">Trades</div><div class="v" id="r-n">—</div></div>
           <div class="mini"><div class="k">Profit f.</div><div class="v" id="r-pf">—</div></div>
           <div class="mini"><div class="k">Gem. R</div><div class="v" id="r-avgr">—</div></div>
-          <div class="mini"><div class="k">Fees</div><div class="v" id="r-fees">—</div></div>
-          <div class="mini"><div class="k">Niet gevuld</div><div class="v" id="r-canc">—</div></div>
+          <div class="mini xtra"><div class="k">Fees</div><div class="v" id="r-fees">—</div></div>
+          <div class="mini xtra"><div class="k">Niet gevuld</div><div class="v" id="r-canc">—</div></div>
         </div>
       </div>
       <div>
@@ -329,7 +390,7 @@ header{position:relative;z-index:2;display:flex;align-items:center;gap:20px;flex
         <div class="sec"><span>Reviews</span><b>klik voor details</b></div>
         <div class="list" id="r-reviews"></div>
       </div>
-      <div>
+      <div class="xtra">
         <div class="sec" style="margin-top:0"><span>Bijsturing Chart Agent</span><b id="r-chg-n"></b></div>
         <div class="list" id="r-changes" style="max-height:220px"></div>
         <div class="sec"><span>Exits (leerbaar)</span><b id="r-exit-t"></b></div>
@@ -443,6 +504,7 @@ function renderChart(c){
   $("c-entry").textContent = c.entry ? usd(c.entry, 1) : "—";
   $("c-sltp").textContent = c.stop_loss ? `${usd(c.stop_loss,0)} / ${usd(c.take_profit,0)}` : "—";
 
+  if (!$("c-tfmini").children.length) $("c-tfmini").innerHTML = TFS.map(tf => `<div class="c" id="c-tfmini-${tf}"><div class="n">${tf}</div><div class="s">—</div></div>`).join("");
   const box = $("c-tfs"), tfs = c.timeframes || {}, w = c.weights || {};
   const maxW = Math.max(...Object.values(w), 0.01);
   if (!box.children.length) TFS.forEach(tf => { const row = document.createElement("div"); row.className = "tf"; row.dataset.tf = tf;
@@ -458,6 +520,10 @@ function renderChart(c){
     bar.style.background = s >= 0 ? "linear-gradient(90deg,rgba(52,211,153,.4),#34d399)" : "linear-gradient(90deg,#fb7185,rgba(251,113,133,.4))";
     bar.style.boxShadow = `0 0 10px ${s >= 0 ? "rgba(52,211,153,.6)" : "rgba(251,113,133,.6)"}`;
     row.querySelector(".wbar i").style.width = ((w[tf] || 0) / maxW * 100) + "%";
+    const mini = $("c-tfmini-" + tf);
+    if (mini){ const a = Math.min(1, Math.abs(s)), rgb = s >= 0 ? "52,211,153" : "251,113,133";
+      mini.style.background = `rgba(${rgb},${.05 + a * .35})`; mini.style.borderColor = `rgba(${rgb},${.15 + a * .5})`;
+      mini.querySelector(".s").textContent = signed(s, 2); mini.querySelector(".s").style.color = `rgb(${rgb})`; }
     const se = row.querySelector(".s"); se.textContent = d.rsi != null ? d.rsi.toFixed(0) : "—";
     se.style.color = d.rsi > 70 ? "var(--short)" : d.rsi < 30 ? "var(--long)" : "var(--muted)"; });
   const f = c.futures, fb = $("c-fut");
@@ -550,6 +616,9 @@ function renderExec(e, s){
     meter("e-week-bar", Math.max(0, -(e.week_pnl || 0)) / e.week_limit); }
   $("e-lev").textContent = `max ${e.max_leverage}× · funding ${e.funding_rate != null ? (e.funding_rate * 100).toFixed(4) + "%" : "—"} · volgende ${e.next_funding ? dt(e.next_funding).split(" ").pop() : "—"}`;
   $("e-dd").textContent = `${num(e.drawdown_pct, 1)}% / ${e.max_drawdown_pct}%`;
+  $("e-m-risk").textContent = usd(e.risk_usd, 0);
+  const md = $("e-m-day"); md.textContent = sgnUsd(e.day_pnl); md.className = "v " + (e.day_pnl < 0 ? "down" : e.day_pnl > 0 ? "up" : "");
+  $("e-m-dd").textContent = num(e.drawdown_pct, 1) + "%";
   meter("e-dd-bar", e.drawdown_pct / e.max_drawdown_pct);
   const q = s.quota || {}, sch = s.meta?.schedule || {min:1,max:3}, n = q.trades_today ?? 0;
   $("e-slots").innerHTML = Array.from({length: sch.max}, (_, i) => `<span class="slot ${i < n ? "on" : ""} ${i < sch.min ? "min" : ""}"></span>`).join("")
@@ -675,6 +744,7 @@ function anchors(){
   };
 }
 function drawLinks(){
+  if (document.body.classList.contains("focus")) return;
   const a = anchors(), st = $("stage").getBoundingClientRect();
   links.setAttribute("viewBox", `0 0 ${st.width} ${st.height}`);
   [["ce","g-ce"],["er","g-er"],["rc","g-rc"]].forEach(([k, g]) => {
@@ -695,6 +765,7 @@ function drawLinks(){
   });
 }
 function pulse(key, color, big=true){
+  if (document.body.classList.contains("focus")) return;
   const path = $("lk-" + key).querySelector(".lk-base"), len = path.getTotalLength(); if (!len) return;
   const g = $("pulses"), dot = document.createElementNS("http://www.w3.org/2000/svg", "circle");
   dot.setAttribute("r", big ? 7 : 3); dot.setAttribute("fill", color); dot.setAttribute("class", "pulse"); g.appendChild(dot);
@@ -747,6 +818,26 @@ async function tick(){
 }
 addEventListener("resize", () => requestAnimationFrame(drawLinks));
 new ResizeObserver(() => requestAnimationFrame(drawLinks)).observe($("stage"));
+/* ---------- overzicht <-> detailpagina (#chart, #exec, #review) ---------- */
+const DESKTOP = matchMedia("(min-width:1101px)");
+const PAGE_OF = {chart: "t-chart", exec: "t-exec", review: "t-review"};
+function applyFocus(){
+  const id = PAGE_OF[location.hash.slice(1)];
+  document.body.classList.toggle("focus", !!id);
+  Object.values(PAGE_OF).forEach(t => $(t).classList.toggle("focused", t === id));
+  window.scrollTo(0, 0); hideTip();
+  requestAnimationFrame(drawLinks);
+}
+function overview(){ if (location.hash) history.pushState(null, "", location.pathname + location.search); applyFocus(); }
+document.querySelectorAll(".tile").forEach(t => t.addEventListener("click", ev => {
+  if (ev.target.closest("[data-back]")){ ev.stopPropagation(); overview(); return; }
+  if (document.body.classList.contains("focus") || !DESKTOP.matches) return;
+  location.hash = t.id.slice(2);
+}));
+addEventListener("hashchange", applyFocus);
+addEventListener("popstate", applyFocus);
+addEventListener("keydown", e => { if (e.key === "Escape" && document.body.classList.contains("focus")) overview(); });
+applyFocus();
 tick(); setInterval(tick, POLL_MS);
 </script>
 </body>
