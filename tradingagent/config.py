@@ -48,9 +48,14 @@ class RiskConfig:
     # gerealiseerde winst/verlies, ook als er meer op de exchange-rekening staat (live/testnet:
     # nooit meer dan de echte balans).
     capital_usd: float = 2_000.0
-    # Maximaal risico per trade (% van zijn equity). Met adaptive_risk bepaalt de agent zelf
-    # hoeveel hij daarvan gebruikt: minder na verliesreeksen en bij drawdown.
+    # Risico per trade bij de start, in USDT (verlies als de SL geraakt wordt, incl. fees).
+    # Dit schaalt mee met zijn equity: bij $2.000 -> $50 (2,5%), bij $2.400 -> $60, bij $1.800 -> $45.
+    # Zet op 0 om in plaats daarvan risk_per_trade_pct te gebruiken.
+    risk_per_trade_usd: float = 50.0
+    # Alleen gebruikt als risk_per_trade_usd = 0: maximaal risico per trade (% van equity).
     risk_per_trade_pct: float = 1.0
+    # Met adaptive_risk bepaalt de agent zelf hoeveel van dat maximum hij gebruikt:
+    # minder na verliesreeksen en bij drawdown, nooit onder min_risk_per_trade_pct.
     min_risk_per_trade_pct: float = 0.5
     adaptive_risk: bool = True
     max_leverage: float = 5.0

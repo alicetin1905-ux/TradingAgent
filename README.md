@@ -71,10 +71,10 @@ Elke exchange die ccxt ondersteunt en BTC perpetuals heeft, werkt (`okx`, `binan
 
 - **Startkapitaal $2.000.** Zijn equity is $2.000 plus de som van zijn eigen gesloten trades. Bij testnet/live gebruikt hij nooit meer dan de echte balans op de exchange. Zet dus minstens $2.000 (USDT) op je futures-rekening.
 - **Risico bepaalt hij zelf** (`adaptive_risk: true`):
-  - gaat het goed, dan riskeert hij 1% van zijn equity per trade (≈ $20 bij de start);
+  - bij de start riskeert hij **50 USDT per trade** (`risk_per_trade_usd`, 2,5% van $2.000). Dat bedrag groeit en krimpt mee met zijn equity: bij $2.400 is het $60, bij $1.800 $45;
   - per verlies op rij gaat het risico 20% omlaag;
   - in drawdown gaat het verder omlaag;
-  - het risico blijft altijd tussen 0,5% en 1%;
+  - in het slechtste geval zakt het tot een kwart van het basisrisico (≈ $12,50 bij de start);
   - na een winnende trade gaat hij terug naar vol risico.
 - Verplichte dagminimum-trades gebruiken de helft van dat risico.
 - Hij groeit mee: maakt hij winst, dan worden zijn posities groter; verliest hij, dan kleiner.
@@ -122,12 +122,14 @@ Zet `llm.enabled: true` en `ANTHROPIC_API_KEY`. Bij elk verlies krijgt Claude (`
 
 ## Backtest (eerste resultaten)
 
-30 dagen OKX-data (29 okt – 28 nov 2026, BTC overwegend dalend), beslismoment elke 5 minuten, **$2.000 start**, adaptief risico (0,5–1%):
+30 dagen OKX-data (29 okt – 28 nov 2026, BTC overwegend dalend), beslismoment elke 5 minuten, **$2.000 start**, adaptief risico vanaf **50 USDT per trade**:
 
 | | Trades | Per dag | Winrate | Profit factor | Resultaat | Max DD |
 |---|---|---|---|---|---|---|
-| Zonder bijsturen | 70 | 2,3 | 36% | 1,20 | +$78,52 (+3,9%) | 7,3% |
-| Met Review Agent | 62 | 2,0 | 34% | 1,14 | +$43,58 (+2,2%) | 5,6% |
+| Zonder bijsturen | 70 | 2,3 | 36% | 1,18 | +$153,36 (+7,7%) | 14,1% |
+| Met Review Agent | 62 | 2,0 | 34% | 1,11 | +$71,59 (+3,6%) | 12,2% |
+
+Met $50 risico lag de drawdown in deze periode vlak onder de kill switch (15%). Ter vergelijking: met 1% risico (≈ $20) was dat 5,6–7,3%.
 
 Elke dag had 1 tot 3 trades. **Let op:** 30 dagen is statistisch veel te weinig om iets te concluderen. Ook hier leverde het bijsturen minder rendement en minder drawdown op. Draai zelf langere backtests (`--days 90` of meer) en paper-trade minstens een paar weken voordat je echt geld inzet.
 

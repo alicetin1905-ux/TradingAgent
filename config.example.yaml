@@ -19,7 +19,8 @@ risk:                          # parameters van de Execution Agent (worden NIET 
   capital_usd: 2000            # kapitaal voor de Execution Agent (+ zijn eigen winst/verlies)
   adaptive_risk: true          # agent bepaalt zelf zijn risico: minder na verliezen / in drawdown
   min_risk_per_trade_pct: 0.5
-  risk_per_trade_pct: 1.0      # maximum; de agent gaat hier nooit boven
+  risk_per_trade_usd: 50       # risico per trade bij de start (USDT); groeit/krimpt mee met equity
+  risk_per_trade_pct: 1.0      # alleen gebruikt als risk_per_trade_usd: 0
   max_leverage: 5
   max_daily_loss_pct: 3.0
   max_drawdown_pct: 15.0

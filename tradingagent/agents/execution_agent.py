@@ -39,12 +39,20 @@ class ExecutionAgent:
             eq = min(eq, self.broker.balance())
         return eq
 
+    def base_risk_pct(self) -> float:
+        """Basisrisico in % van equity: risk_per_trade_usd t.o.v. het startkapitaal."""
+        r = self.risk
+        if r.risk_per_trade_usd > 0:
+            return r.risk_per_trade_usd / r.capital_usd * 100
+        return r.risk_per_trade_pct
+
     def risk_pct(self, equity: float, peak: float) -> tuple[float, str]:
         """De agent bepaalt zelf zijn risico: vol risico als het goed gaat, minder na een
-        verliesreeks of in drawdown. Nooit meer dan risk_per_trade_pct."""
+        verliesreeks of in drawdown. Nooit meer dan het basisrisico."""
         r = self.risk
+        base = self.base_risk_pct()
         if not r.adaptive_risk:
-            return r.risk_per_trade_pct, "vast risico"
+            return base, "vast risico"
         streak = 0
         for t in reversed(self.storage.closed_trades()[-5:]):
             if t["pnl"] >= 0:
@@ -52,7 +60,7 @@ class ExecutionAgent:
             streak += 1
         dd = (peak - equity) / peak * 100 if peak > 0 else 0.0
         factor = max(0.5, 1 - 0.2 * streak) * max(0.5, 1 - 0.5 * dd / r.max_drawdown_pct)
-        pct = max(r.min_risk_per_trade_pct, min(r.risk_per_trade_pct, r.risk_per_trade_pct * factor))
+        pct = max(min(r.min_risk_per_trade_pct, base), base * factor)
         return round(pct, 3), f"verliesreeks {streak}, drawdown {dd:.1f}%"
 
     # --------------------------------------------------------- risk gate
