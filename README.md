@@ -166,6 +166,7 @@ In `outlook.targets` staan jouw koersdoelen. Standaard zijn dat:
 - **Visie-score.** Uit het verwachte rendement tot het eerstvolgende doel, omgerekend naar 90 dagen, volgt een score van sterk bearish tot sterk bullish. Bij ~$58.800 eind november 2026 is dat **sterk bullish**: +28% in 90 dagen naar $75.000.
 - **Reviews.** De Review Agent noteert bij elke trade of hij **mee** of **tegen** je visie in ging. Bij een verliezende trade tegen de visie in stelt hij de diagnose `tegen_visie`. Staat Claude aan, dan krijgt die de visie ook mee, met de opdracht de trade toch op zijn eigen korte-termijnmerites te beoordelen.
 - **Segmenten.** Hij houdt `visie:mee` en `visie:tegen` bij, ook per regime. Een combinatie zoals "tegen de visie in tijdens een trend" blokkeert hij alleen als die over minstens 15 trades gemiddeld −0,25R of slechter scoort.
+- **Positiegrootte.** Een trade tegen je visie in krijgt 75% van het normale risico (`risk.outlook_against_factor`). Trades mee met je visie krijgen het volle risico.
 - **Geen dwang.** De visie dwingt geen trades af en weegt niet mee in de confluence. De bot handelt op minuten tot uren, je visie gaat over jaren.
 - **Dashboard:** de visie staat in de Review-tegel.
 
@@ -253,6 +254,11 @@ Na een verlies (≤ −0,3R) zoekt de Review Agent naar deze patronen. Hij **lee
 Bij winst of break-even past hij ook dingen aan: `tp_te_dichtbij`, `breakeven_te_vroeg`, en de drempel zakt weer terug.
 **Elke aanpassing wordt eerst doorgerekend.** Voordat een parameter verandert, laat de Review Agent de Chart Agent de laatste 20 trades opnieuw beslissen met de nieuwe waarde. Die beslissingen speelt hij af op de echte 1m-candles, met dezelfde ordersimulatie (limit-fill, eerste winstname, trailing stop, fees). Alleen als de nieuwe waarde minstens 0,25R beter had gewerkt, wordt hij doorgevoerd. Anders staat er "verworpen na test" bij de review.
 
+**Exits leren.** Het niveau van de eerste winstname (`breakeven_at_r`), het deel dat er dan uitgaat (`partial_fraction`, start 50%) en de afstand van de meeschuivende stop (`trail_r`, start 1R) zijn leerbaar.
+- Elke 10 gesloten trades rekent de Review Agent voor elk van de drie een stap omhoog en omlaag door op de laatste 20 trades.
+- Alleen de beste variant wordt overgenomen, en alleen als die minstens 0,25R beter had gewerkt. Eén aanpassing per ronde.
+- Elke trade onthoudt zijn eigen waarden, dus een lopende trade verandert niet halverwege.
+
 **Resultaten per segment.** De Review Agent houdt bij hoe trades het doen per richting, sessie (Azië, Europa, VS), regime, modus en verplicht/niet-verplicht. Een combinatie met minstens 15 trades en gemiddeld −0,25R of slechter (bijvoorbeeld "short in de Aziatische sessie") wordt 14 dagen geblokkeerd. Een hele richting, sessie of regime blokkeert hij nooit; dat is te grof en kan in een trendmaand precies de goede kant uitzetten. De segmenten staan in het dashboard.
 
 Daarnaast past hij na **elke** trade de **timeframe-gewichten** en het **futures-gewicht** in kleine stapjes aan. Timeframes die de echte beweging goed voorspelden krijgen meer gewicht, timeframes die ernaast zaten minder.
@@ -279,6 +285,8 @@ Zet `llm.enabled: true` en `ANTHROPIC_API_KEY`. Bij elk verlies krijgt Claude (`
 | v3 zonder leren | 61 | 61% | 1,28 | +$223 | 6,1% |
 | v4: + liquidatieclusters (met leren) | 61 | 61% | 1,24 | +$181 | 5,8% |
 | v4 zonder leren | 59 | 63% | 1,37 | +$271 | 4,7% |
+| v4, max 5 trades per dag (met leren) | 70 | 61% | 1,33 | +$284 | 6,3% |
+| **v5: + exits leren, visie in positiegrootte (max 5/dag, met leren)** | 67 | 61% | 1,59 | **+$418** | **5,1%** |
 
 - **Wat v3 anders maakt:** minder rendement dan v2, maar de grootste daling is gehalveerd.
   - Zwakke signalen krijgen minder risico.
@@ -288,6 +296,7 @@ Zet `llm.enabled: true` en `ANTHROPIC_API_KEY`. Bij elk verlies krijgt Claude (`
   - Ronde getallen blokkeren geen trades meer, omdat ze vrijwel elke trade tegenhielden.
   - Het blokkeren van segmenten is beperkt tot specifieke combinaties. Eerst blokkeerde de Review Agent in deze dalende maand "alle shorts".
 - **Liquidatieclusters (v4):** met leren −$45, zonder leren +$48 ten opzichte van v3, en een iets kleinere maximale daling. Dat is niet van toeval te onderscheiden; ze staan standaard aan.
+- **v5:** het afstemmen van de exits en de kleinere positie tegen je visie in leverden in deze periode +$134 op ten opzichte van v4 (max 5/dag), met een kleinere maximale daling. Ook dit is één periode van 30 dagen.
 - **Het leren** maakt met de doorreken-test geen schade meer: +$226 met tegenover +$223 zonder. Voorheen kostte het soms veel rendement.
 - **Niet in de backtest:** nieuws en de macro-kalender, want daarvan zijn geen historische gegevens.
 

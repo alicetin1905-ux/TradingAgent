@@ -147,6 +147,10 @@ class ExecutionAgent:
             q = max(0.0, min(1.0, ((sig.confidence or 0) - 0.25) / 0.35))
             quality = r.min_quality_factor + (1 - r.min_quality_factor) * q
             why += f", signaalkwaliteit x{quality:.2f}"
+        visie = (sig.snapshot or {}).get("visie")
+        if visie == "tegen" and r.outlook_against_factor < 1:
+            quality *= r.outlook_against_factor
+            why += f", tegen je visie x{r.outlook_against_factor:.2f}"
         risk_amount = balance * pct / 100 * risk_factor * quality
         budget = min(day_budget, week_budget)
         if risk_amount > budget:                  # nooit voorbij de dag- of weeklimiet riskeren
@@ -209,7 +213,8 @@ class ExecutionAgent:
             log.info("Execution Agent weigert signaal: %s", reason)
             return None
         stub = {"side": sig.direction, "entry_price": sig.entry, "initial_stop_loss": sig.stop_loss,
-                "stop_loss": sig.stop_loss, "take_profit": sig.take_profit, "breakeven_at_r": sig.breakeven_at_r}
+                "stop_loss": sig.stop_loss, "take_profit": sig.take_profit, "breakeven_at_r": sig.breakeven_at_r,
+                "partial_fraction": sig.partial_fraction, "trail_r": sig.trail_r}
         order_type = "market" if force_market else self.risk.order_type
         timeout = sig.entry_timeout_min or self.risk.entry_timeout_minutes
         res = self.broker.place_entry(sig.direction, amount, sig.entry, sig.stop_loss, sig.take_profit, stub, now_ms,
@@ -225,6 +230,7 @@ class ExecutionAgent:
         trade = {
             "signal_id": signal_id, "mode": self.mode, "side": sig.direction, "status": res["status"],
             "order_type": order_type, "created_time": now_ms, "entry_mode": sig.entry_mode, "funding": 0.0,
+            "partial_fraction": sig.partial_fraction, "trail_r": sig.trail_r,
             "entry_time": res.get("time", now_ms), "entry_price": price, "amount": res["amount"],
             "remaining_amount": res["amount"], "entry_limit": res.get("limit"), "entry_deadline": res.get("deadline"),
             "stop_loss": sl, "initial_stop_loss": sl, "take_profit": tp,

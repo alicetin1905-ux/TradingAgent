@@ -43,9 +43,22 @@ def breakeven_trigger(trade: dict) -> float | None:
     return trade["entry_price"] + sgn_of(trade) * trade["breakeven_at_r"] * r_unit(trade)
 
 
+def partial_fraction(trade: dict, risk: RiskConfig) -> float:
+    """Deel van de positie bij de eerste winstname. risk.partial_tp_fraction = 0 zet het overal uit;
+    anders geldt de waarde die de Chart Agent bij de trade meegaf (leerbaar)."""
+    if risk.partial_tp_fraction <= 0:
+        return 0.0
+    f = trade.get("partial_fraction")
+    return float(f) if f else risk.partial_tp_fraction
+
+
+def trail_distance_r(trade: dict, risk: RiskConfig) -> float:
+    return float(trade.get("trail_r") or risk.trail_r)
+
+
 def partial_level(trade: dict, risk: RiskConfig) -> float | None:
     """Prijs van de eerste winstname, of None als die uit staat / niet tussen entry en TP ligt."""
-    if risk.partial_tp_fraction <= 0:
+    if partial_fraction(trade, risk) <= 0:
         return None
     lvl = breakeven_trigger(trade)
     if lvl is None:
@@ -183,7 +196,7 @@ class PaperBroker(Broker):
         # 2. eerste winstname
         lvl = partial_level(t, self.risk)
         if lvl is not None and not t.get("partial_done") and ((c.high > lvl) if long else (c.low < lvl)):
-            part = self.round_amount(t["amount"] * self.risk.partial_tp_fraction)
+            part = self.round_amount(t["amount"] * partial_fraction(t, self.risk))
             if 0 < part < remaining:
                 gross = s * (lvl - t["entry_price"]) * part
                 t["partial_done"], t["partial_price"] = 1, lvl
@@ -217,7 +230,7 @@ class PaperBroker(Broker):
         best = max(best, c.high) if long else min(best, c.low)
         t["best_price"] = upd["best_price"] = best
         if t.get("partial_done"):
-            trail = best - s * self.risk.trail_r * r_unit(t)
+            trail = best - s * trail_distance_r(t, self.risk) * r_unit(t)
             if s * (trail - t["stop_loss"]) > 0:
                 t["stop_loss"] = upd["stop_loss"] = trail
         return None
@@ -320,7 +333,7 @@ class CcxtBroker(Broker):
             self.ex.create_order(self.symbol, "market", self._close_side(side), contracts, None, {"reduceOnly": True})
             raise
         lvl = partial_level(trade, self.risk)
-        c1 = float(self.ex.amount_to_precision(self.symbol, contracts * self.risk.partial_tp_fraction)) if lvl else 0.0
+        c1 = float(self.ex.amount_to_precision(self.symbol, contracts * partial_fraction(trade, self.risk))) if lvl else 0.0
         try:
             if lvl and 0 < c1 < contracts:
                 ids["tp1"], ids["tp1_contracts"] = self._limit_exit(side, c1, lvl), c1
@@ -485,7 +498,7 @@ class CcxtBroker(Broker):
             log.info("Eerste winstname gevuld (%.4f BTC @ %.2f), stop naar break-even", part, lvl)
             return upd
         if trade.get("partial_done"):
-            trail = best - s * self.risk.trail_r * r_unit(trade)
+            trail = best - s * trail_distance_r(trade, self.risk) * r_unit(trade)
             if s * (trail - trade["stop_loss"]) > 0.2 * r_unit(trade):   # niet bij elke tik verplaatsen
                 new_id = self._stop(trade["side"], contracts, trail)
                 self._cancel(ids.get("sl"), trigger=True)

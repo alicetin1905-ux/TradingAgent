@@ -84,6 +84,7 @@ class RiskConfig:
     trail_r: float = 1.0                 # afstand van de meeschuivende stop, in R
     limit_reprices: int = 1              # directe limit-order niet gevuld: zo vaak opnieuw plaatsen
     max_weekly_loss_usd: float = 300.0   # weekverlieslimiet (maandag 00:00 UTC); 0 = uit
+    outlook_against_factor: float = 0.75 # trade tegen je lange-termijnvisie in: 75% van het risico
     quality_sizing: bool = True          # positiegrootte naar signaalkwaliteit ...
     min_quality_factor: float = 0.6      # ... randgeval krijgt 60% van het risico
     funding_interval_hours: float = 8.0  # OKX: funding om 00:00, 08:00 en 16:00 UTC
@@ -151,6 +152,9 @@ class ReviewConfig:
     test_min_trades: int = 5     # minder testbare trades: aanpassing gaat door zoals vroeger
     test_margin_r: float = 0.25  # nieuwe waarde moet minstens zoveel R beter zijn geweest
     # Segmenten (richting, sessie, regime, modus, verplicht) die structureel verliezen tijdelijk blokkeren
+    # Exits afstemmen: elke N gesloten trades varianten van trailing stop, eerste winstname en
+    # het niveau daarvan doorrekenen op de laatste trades; alleen de beste nemen als hij beter was
+    exit_tune_every: int = 10
     segment_min_trades: int = 15
     segment_block_avg_r: float = -0.25
     segment_block_days: int = 14
