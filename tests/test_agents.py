@@ -1,3 +1,4 @@
+import json
 import pandas as pd
 import pytest
 
@@ -749,3 +750,37 @@ def test_dashboard_serves_web_app_files(tmp_path):
             assert r.headers["Content-Type"] == ctype and len(r.read()) > 100
     finally:
         httpd.shutdown()
+
+
+def test_pages_publisher_pushes_single_commit(tmp_path):
+    import subprocess
+    from tradingagent.dashboard.pages import PagesPublisher, pages_url
+    from tradingagent.storage import Storage
+    remote = tmp_path / "remote.git"
+    subprocess.run(["git", "init", "-q", "--bare", str(remote)], check=True)
+    cfg = Config(data_dir=str(tmp_path / "data"))
+    cfg.pages.remote_url = str(remote)
+    st = Storage(str(cfg.db_path))
+    st.set_kv("heartbeat", 123)
+    pub = PagesPublisher(cfg)
+    pub.publish()
+    pub.publish()   # tweede keer: amend, dus nog steeds 1 commit
+    log = subprocess.run(["git", "--git-dir", str(remote), "log", "--oneline", "dashboard-data"],
+                         capture_output=True, text=True, check=True).stdout.strip().splitlines()
+    assert len(log) == 1
+    state = json.loads(subprocess.run(["git", "--git-dir", str(remote), "show", "dashboard-data:state.json"],
+                                      capture_output=True, text=True, check=True).stdout)
+    assert state["meta"]["heartbeat"] == 123 and state["published_at"] > 0
+    assert pages_url("https://github.com/alicetin1905-ux/TradingAgent.git") == "https://alicetin1905-ux.github.io/TradingAgent/"
+    assert pages_url("git@github.com:a/B.git") == "https://a.github.io/B/"
+
+
+def test_pages_publisher_throttles_and_survives_errors(tmp_path):
+    from tradingagent.dashboard.pages import PagesPublisher
+    cfg = Config(data_dir=str(tmp_path))
+    cfg.pages.remote_url = str(tmp_path / "bestaat-niet.git")
+    pub = PagesPublisher(cfg)
+    assert pub.maybe_publish(1_000_000)
+    pub._thread.join(30)
+    assert pub._last_error            # fout gelogd, geen crash
+    assert not pub.maybe_publish(1_000_000 + 60_000)   # binnen 2 min: niet opnieuw

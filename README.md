@@ -91,6 +91,38 @@ De lijnen tussen de tegels lichten op als er echt iets gebeurt:
 
 Het dashboard leest alleen; het kan niets aan de bot veranderen. Het luistert standaard alleen op je eigen computer. Met `--host 0.0.0.0` open je het ook op je telefoon via je wifi (`http://<ip-van-je-pc>:8050`). Doe dat alleen op je eigen netwerk.
 
+### Dashboard live volgen op GitHub Pages
+
+Dan zie je het dashboard overal: `https://alicetin1905-ux.github.io/TradingAgent/`.
+**Let op: de repo is publiek, dus iedereen met de link ziet je saldo, trades en posities.**
+
+Hoe het werkt: de pagina staat op GitHub Pages. De bot op je Mac pusht elke 2 minuten de status
+(`state.json`) naar de branch `dashboard-data`. Die branch heeft altijd maar 1 commit, dus je repo
+loopt niet vol. De pagina haalt de data elke 90 seconden op, dus je kijkt hooguit een paar minuten
+achter. De bot zelf draait niet op GitHub.
+
+Eenmalig instellen:
+1. **Pages aanzetten:** op GitHub ga je naar je repo → **Settings → Pages**. Kies bij *Source*
+   **GitHub Actions**. Daarna: **Actions → Dashboard op GitHub Pages → Run workflow**.
+2. **Token voor de Mac:** ga naar GitHub → Settings → Developer settings → **Fine-grained tokens** →
+   *Generate new token*.
+   - Repository access: *Only select repositories* → TradingAgent.
+   - Permissions → Repository → **Contents: Read and write**.
+   - Kopieer de token. Zet hem nergens in een bestand of chat.
+3. **In config.yaml op de Mac:**
+   ```yaml
+   pages:
+     enabled: true
+   ```
+4. **Eerste keer publiceren in de terminal** (git vraagt dan om je inlog):
+   ```bash
+   cd ~/TradingAgent && .venv/bin/python -m tradingagent pages-publish
+   ```
+   Username = je GitHub-naam. Password = de token. macOS bewaart hem in de sleutelhanger.
+5. **Bot herstarten:** `./scripts/install_macos.sh`. Vanaf nu publiceert hij vanzelf.
+
+Op de iPhone open je de link in Safari en kies je Deel → **Zet op beginscherm**.
+
 ### 24/7 op een Mac (bijv. Mac mini)
 
 ```bash

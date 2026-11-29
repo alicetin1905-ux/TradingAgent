@@ -83,4 +83,10 @@ llm:
   model: claude-opus-5-5
   effort: medium
 
+pages:                         # dashboard live volgen op GitHub Pages (zie README)
+  enabled: false               # true = bot pusht elke paar minuten state.json. Let op: openbaar!
+  branch: dashboard-data
+  interval_minutes: 2
+  remote_url: ""               # leeg = dezelfde GitHub-repo als je TradingAgent-map
+
 data_dir: data
