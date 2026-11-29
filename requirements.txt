@@ -1,0 +1,6 @@
+ccxt>=4.5
+pandas>=2.2
+numpy>=1.26
+pyyaml>=6.0
+anthropic>=2.14   # optioneel: alleen nodig voor de Claude-analyse in de Review Agent
+pytest>=8.0

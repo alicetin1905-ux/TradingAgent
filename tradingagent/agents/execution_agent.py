@@ -1,0 +1,177 @@
+"""Agent 2 - Execution Agent.
+
+Voert de echte trades uit met zijn EIGEN parameters (RiskConfig): risico per trade,
+leverage, dagverlieslimiet, drawdown kill switch, R:R-minimum, positiegrootte.
+De Execution Agent heeft het laatste woord: hij kan elk signaal van de Chart Agent
+weigeren, ook een "verplicht" dagminimum-signaal.
+"""
+from __future__ import annotations
+
+import logging
+from datetime import datetime, timezone
+
+from ..brokers import Broker
+from ..config import RiskConfig
+from ..storage import Storage
+from .chart_agent import Signal
+
+log = logging.getLogger(__name__)
+
+
+def day_start_ms(now_ms: int) -> int:
+    d = datetime.fromtimestamp(now_ms / 1000, tz=timezone.utc)
+    return int(datetime(d.year, d.month, d.day, tzinfo=timezone.utc).timestamp() * 1000)
+
+
+class ExecutionAgent:
+    def __init__(self, risk: RiskConfig, broker: Broker, storage: Storage, mode: str, review_delay_ms: int):
+        self.risk = risk
+        self.broker = broker
+        self.storage = storage
+        self.mode = mode
+        self.review_delay_ms = review_delay_ms
+
+    # ------------------------------------------------------ eigen kapitaal
+    def equity(self) -> float:
+        """Toegewezen kapitaal + eigen gerealiseerde PnL (nooit meer dan de echte balans)."""
+        eq = self.risk.capital_usd + self.storage.realized_pnl_since(0)
+        if self.mode != "paper":
+            eq = min(eq, self.broker.balance())
+        return eq
+
+    def base_risk_pct(self) -> float:
+        """Basisrisico in % van equity: risk_per_trade_usd t.o.v. het startkapitaal."""
+        r = self.risk
+        if r.risk_per_trade_usd > 0:
+            return r.risk_per_trade_usd / r.capital_usd * 100
+        return r.risk_per_trade_pct
+
+    def risk_pct(self, equity: float, peak: float) -> tuple[float, str]:
+        """De agent bepaalt zelf zijn risico: vol risico als het goed gaat, minder na een
+        verliesreeks of in drawdown. Nooit meer dan het basisrisico."""
+        r = self.risk
+        base = self.base_risk_pct()
+        if not r.adaptive_risk:
+            return base, "vast risico"
+        streak = 0
+        for t in reversed(self.storage.closed_trades()[-5:]):
+            if t["pnl"] >= 0:
+                break
+            streak += 1
+        dd = (peak - equity) / peak * 100 if peak > 0 else 0.0
+        factor = max(0.5, 1 - 0.2 * streak) * max(0.5, 1 - 0.5 * dd / r.max_drawdown_pct)
+        pct = max(min(r.min_risk_per_trade_pct, base), base * factor)
+        return round(pct, 3), f"verliesreeks {streak}, drawdown {dd:.1f}%"
+
+    # --------------------------------------------------------- risk gate
+    def _update_peak(self, balance: float) -> float:
+        peak = max(float(self.storage.get_kv("peak_equity") or balance), balance)
+        self.storage.set_kv("peak_equity", peak)
+        return peak
+
+    def evaluate(self, sig: Signal, now_ms: int, risk_factor: float = 1.0) -> tuple[bool, str, float]:
+        """Controleert een signaal tegen alle risicoregels. Retourneert (ok, reden, hoeveelheid BTC)."""
+        r = self.risk
+        if not sig.actionable:
+            return False, "geen actiebaar signaal", 0.0
+        if self.storage.open_trade():
+            return False, "er staat al een positie open", 0.0
+        if self.storage.get_kv("halted"):
+            return False, "KILL SWITCH actief (max drawdown bereikt) - handmatig resetten", 0.0
+
+        balance = self.equity()
+        peak = self._update_peak(balance)
+        if balance <= peak * (1 - r.max_drawdown_pct / 100):
+            self.storage.set_kv("halted", True)
+            log.error("Max drawdown bereikt: balans %.2f vs piek %.2f. Handel gestopt.", balance, peak)
+            return False, "max drawdown bereikt - kill switch geactiveerd", 0.0
+
+        today = day_start_ms(now_ms)
+        day_pnl = self.storage.realized_pnl_since(today)
+        day_start_balance = balance - day_pnl
+        if day_pnl <= -day_start_balance * r.max_daily_loss_pct / 100:
+            return False, f"dagverlieslimiet bereikt ({day_pnl:.2f})", 0.0
+
+        entry, sl, tp = sig.entry, sig.stop_loss, sig.take_profit
+        long = sig.direction == "long"
+        if (long and not (sl < entry < tp)) or (not long and not (tp < entry < sl)):
+            return False, "SL/TP aan de verkeerde kant van de entry", 0.0
+        sl_pct = abs(entry - sl) / entry * 100
+        if sl_pct > r.max_sl_distance_pct:
+            return False, f"stop te ver weg ({sl_pct:.2f}%)", 0.0
+        if sl_pct < r.min_sl_distance_pct:
+            return False, f"stop te dichtbij ({sl_pct:.2f}%)", 0.0
+        fee_cost = entry * 2 * r.taker_fee_pct / 100
+        rr = (abs(tp - entry) - fee_cost) / (abs(entry - sl) + fee_cost)
+        if rr < r.min_reward_risk:
+            return False, f"reward/risk na fees {rr:.2f} < {r.min_reward_risk}", 0.0
+
+        pct, why = self.risk_pct(balance, peak)
+        risk_amount = balance * pct / 100 * risk_factor
+        loss_per_btc = abs(entry - sl) + fee_cost
+        amount = risk_amount / loss_per_btc
+        max_amount = balance * r.max_leverage / entry
+        amount = self.broker.round_amount(min(amount, max_amount))
+        if amount <= 0 or amount < self.broker.min_amount:
+            return False, f"positie te klein ({amount} BTC) voor deze balans/stop", 0.0
+        return True, (f"ok: {amount} BTC, risico {risk_amount:.2f} ({pct * risk_factor:.2f}% van "
+                      f"{balance:.2f}; {why}), R:R {rr:.2f}"), amount
+
+    # ----------------------------------------------------------- execute
+    def execute(self, sig: Signal, signal_id: int, now_ms: int, risk_factor: float = 1.0) -> dict | None:
+        ok, reason, amount = self.evaluate(sig, now_ms, risk_factor)
+        if not ok:
+            log.info("Execution Agent weigert signaal: %s", reason)
+            return None
+        fill = self.broker.open(sig.direction, amount, sig.stop_loss, sig.take_profit, now_ms)
+        # stop/target opnieuw verankeren op de werkelijke fill-prijs (zelfde afstanden)
+        shift = fill["price"] - sig.entry
+        sl, tp = sig.stop_loss + shift, sig.take_profit + shift
+        if self.mode != "paper":  # op de exchange staan de orders al op de signaalprijzen
+            sl, tp = sig.stop_loss, sig.take_profit
+        trade = {
+            "signal_id": signal_id, "mode": self.mode, "side": sig.direction, "status": "open",
+            "entry_time": now_ms, "entry_price": fill["price"], "amount": fill["amount"],
+            "stop_loss": sl, "initial_stop_loss": sl, "take_profit": tp,
+            "breakeven_at_r": sig.breakeven_at_r, "breakeven_done": 0,
+            "risk_amount": abs(fill["price"] - sl) * fill["amount"],
+            "fees": fill["fee"], "order_ids": fill["order_ids"],
+        }
+        trade["id"] = self.storage.add_trade(trade)
+        log.info("TRADE GEOPEND #%s %s %.4f BTC @ %.2f SL %.2f TP %.2f (%s)",
+                 trade["id"], sig.direction.upper(), fill["amount"], fill["price"], sl, tp, reason)
+        return trade
+
+    # ------------------------------------------------------------ manage
+    def manage(self, now_ms: int) -> dict | None:
+        """Bewaakt de open positie. Retourneert de gesloten trade als hij net dicht ging."""
+        trade = self.storage.open_trade()
+        if not trade:
+            return None
+        upd = self.broker.poll(trade, now_ms)
+        exit_info = upd.pop("exit", None)
+        if upd:
+            self.storage.update_trade(trade["id"], **upd)
+            trade.update(upd)
+        if exit_info is None and now_ms - trade["entry_time"] >= self.risk.max_hold_hours * 3_600_000:
+            exit_info = self.broker.close(trade, now_ms, "max_hold_time")
+        if exit_info is None:
+            return None
+        return self._finalize(trade, exit_info)
+
+    def _finalize(self, trade: dict, ex: dict) -> dict:
+        sgn = 1 if trade["side"] == "long" else -1
+        gross = sgn * (ex["price"] - trade["entry_price"]) * trade["amount"]
+        fees = (trade["fees"] or 0) + ex["fee"]
+        pnl = gross - fees
+        pnl_r = pnl / trade["risk_amount"] if trade["risk_amount"] else 0.0
+        self.broker.apply_pnl(pnl)
+        values = dict(status="closed", exit_time=ex["time"], exit_price=ex["price"], exit_reason=ex["reason"],
+                      pnl=round(pnl, 4), pnl_r=round(pnl_r, 3), fees=round(fees, 4),
+                      review_due=ex["time"] + self.review_delay_ms)
+        self.storage.update_trade(trade["id"], **values)
+        trade.update(values)
+        self._update_peak(self.equity())
+        log.info("TRADE GESLOTEN #%s %s: %s @ %.2f  PnL %.2f (%.2fR)",
+                 trade["id"], trade["side"], ex["reason"], ex["price"], pnl, pnl_r)
+        return trade
