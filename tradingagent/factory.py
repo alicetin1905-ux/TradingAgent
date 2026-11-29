@@ -15,6 +15,8 @@ from .strategy_params import StrategyParams
 
 def build(cfg: Config, market: MarketData | None = None, storage: Storage | None = None,
           params: StrategyParams | None = None, use_llm: bool = True, live_news: bool = True) -> Orchestrator:
+    from .config import apply_strategy
+    cfg = apply_strategy(cfg)
     storage = storage or Storage(cfg.db_path)
     params = params or StrategyParams.load(cfg.params_path)
     exchange = None
@@ -41,6 +43,15 @@ def build(cfg: Config, market: MarketData | None = None, storage: Storage | None
         chart.outlook_targets = review.outlook_targets = list(cfg.outlook.targets)
         chart.outlook_horizon = review.outlook_horizon = cfg.outlook.horizon_days
     orch = Orchestrator(cfg, market, storage, chart, execution, review)
+    if cfg.strategy.name == "trend":
+        from .strategies.trend import TrendSettings, TrendStrategy
+
+        orch.trend = TrendStrategy(TrendSettings(donchian=cfg.strategy.donchian, supertrend=cfg.strategy.supertrend))
+        # meerdere posities: op papier één per setup; live voorlopig één (netto-positie, zie README)
+        execution.max_positions = cfg.strategy.max_positions if cfg.exchange.mode == "paper" else 1
+        # de Review Agent bekijkt en rapporteert, maar stelt de trend-regels niet bij: lange verliesreeksen
+        # horen bij deze strategie en zouden hem anders juist vóór de grote trends uitschakelen
+        review.learning = False
     if live_news and cfg.news.enabled:
         from .news import NewsService
 

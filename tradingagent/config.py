@@ -171,6 +171,22 @@ class LLMConfig:
 
 
 @dataclass
+class StrategyConfig:
+    """Welke strategie de Chart Agent volgt.
+
+    trend      : Donchian-55 (1H) + Supertrend/EMA 200 (4H), naast elkaar (standaard; zie README voor de backtest)
+    confluence : het oorspronkelijke systeem (8 timeframes, dagminimum) - verliesgevend in de 2-jaarstest
+    """
+    name: str = "trend"
+    donchian: bool = True
+    supertrend: bool = True
+    risk_pct: float = 0.5              # risico per trade (% van equity); vervangt risk_per_trade_usd bij trend
+    max_drawdown_pct: float = 30.0     # kill switch bij trend (verliesreeksen van 20-30 trades zijn normaal)
+    max_sl_distance_pct: float = 15.0  # Supertrend-stops liggen ruim (lijn + 1 ATR op de 4H)
+    max_positions: int = 2             # één per setup; live voorlopig 1 (zie README)
+
+
+@dataclass
 class BackupConfig:
     """Dagelijkse kopie van trading.db en strategy_params.json (standaard naar iCloud Drive)."""
     enabled: bool = True
@@ -200,6 +216,7 @@ class Config:
     macro: MacroConfig = field(default_factory=MacroConfig)
     outlook: OutlookConfig = field(default_factory=OutlookConfig)
     llm: LLMConfig = field(default_factory=LLMConfig)
+    strategy: StrategyConfig = field(default_factory=StrategyConfig)
     pages: PagesConfig = field(default_factory=PagesConfig)
     backup: BackupConfig = field(default_factory=BackupConfig)
     data_dir: str = "data"
@@ -214,6 +231,30 @@ class Config:
 
     def to_dict(self) -> dict:
         return asdict(self)
+
+
+def apply_strategy(cfg: "Config") -> "Config":
+    """Trend-strategie: risicoregels die bij lange verliesreeksen en grote winnaars passen.
+    - vast risico per trade (geen verkleining na verliezen: juist dan komen de grote trends)
+    - geen positiegrootte naar 'signaalkwaliteit' (die hoort bij het confluence-systeem)
+    - geen dagminimum, geen gedeeltelijke winstname, geen sluiten voor dure funding
+    """
+    import copy
+    if cfg.strategy.name != "trend":
+        return cfg
+    cfg = copy.deepcopy(cfg)
+    r, st = cfg.risk, cfg.strategy
+    r.risk_per_trade_usd = 0.0
+    r.risk_per_trade_pct = st.risk_pct
+    r.min_risk_per_trade_pct = st.risk_pct
+    r.adaptive_risk = False
+    r.quality_sizing = False
+    r.max_drawdown_pct = st.max_drawdown_pct
+    r.max_sl_distance_pct = st.max_sl_distance_pct
+    r.expensive_funding_pct = 0.0
+    r.min_reward_risk = 1.2
+    cfg.schedule.min_trades_per_day = 0
+    return cfg
 
 
 _RENAMED = {"force_after_hour_utc": "force_after_hour", "last_call_hour_utc": "last_call_hour"}
@@ -261,7 +302,9 @@ def load_config(path: str | os.PathLike | None = None) -> Config:
     if not 0 <= cfg.risk.partial_tp_fraction < 1:
         raise ValueError("risk.partial_tp_fraction moet tussen 0 en 1 liggen")
     s = cfg.schedule
-    if not 1 <= s.min_trades_per_day <= s.max_trades_per_day:
-        raise ValueError("min_trades_per_day moet >= 1 en <= max_trades_per_day zijn")
+    if not 0 <= s.min_trades_per_day <= s.max_trades_per_day:
+        raise ValueError("min_trades_per_day moet >= 0 en <= max_trades_per_day zijn")
+    if cfg.strategy.name not in ("trend", "confluence"):
+        raise ValueError("strategy.name moet trend of confluence zijn")
     Path(cfg.data_dir).mkdir(parents=True, exist_ok=True)
     return cfg

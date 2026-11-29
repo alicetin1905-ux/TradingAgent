@@ -17,6 +17,40 @@ Drie samenwerkende agents die de BTC perpetual futures markt analyseren, traden 
                 └────────────────────────┘
 ```
 
+## Strategie: trend (standaard sinds december 2026)
+
+De Chart Agent volgt standaard de **trendstrategie**: twee setups die naast elkaar lopen
+(`tradingagent/strategies/trend.py`, `strategy:` in de config).
+
+| Setup | Timeframe | Instap | Uitstap |
+|---|---|---|---|
+| **Donchian-55** | 1H | Slot breekt boven het hoogste punt van de vorige 55 uur. Long-filters: slot boven de EMA 200 (dag), Bollinger-breedte (4H) ≤ 0.109 en RSI (4H) ≥ 52. Short: slot breekt onder het laagste punt, onder de EMA 200 (dag). | Stop 1× ATR, doel 10× ATR, maximaal 240 uur |
+| **Supertrend + EMA 200** | 4H | Supertrend(10,3) groen en slot boven de EMA 200 → long. Rood en onder de EMA 200 → short. Instap zodra die staat net ontstaat. | De stop volgt de Supertrend-lijn (+1 ATR). Uit zodra de staat niet meer klopt. |
+
+- **Posities:** maximaal één trade per setup en nooit tegelijk long en short. Op papier kunnen dus twee trades
+  in dezelfde richting lopen. Live voorlopig één positie tegelijk; meerdere posities via de exchange zijn nog niet
+  gebouwd.
+- **Orders:** market-orders, zodat een uitbraak niet gemist wordt. Geen gedeeltelijke winstname en geen dagminimum.
+- **Risico:** vast **0.5% per trade** (`strategy.risk_pct`), zonder verkleining na verliezen.
+  - Deze strategie wint maar 15 à 20% van de trades. Verliesreeksen van 20 à 30 trades zijn normaal; de winst komt
+    van een paar grote trends.
+  - De kill switch staat daarom op 30% (`strategy.max_drawdown_pct`).
+- **Review Agent:** bekijkt en rapporteert elke trade, maar past de trendregels niet aan.
+
+**Backtest** (Binance BTCUSDT-perp, 2020 – nov 2026, met fees, slippage en funding):
+
+| | Trades | Profit factor | Totaal | Jaren positief |
+|---|---|---|---|---|
+| Donchian-55 alleen | 585 | 1.36 | +221R | 6 van 7 (2025: −21R) |
+| Supertrend + EMA 200 alleen | 368 | 1.48 | +45R | 6 van 7 |
+| **Samen** (één per setup, geen tegengestelde posities) | 901 | **1.42** | **+269R** | 6 van 7 (2025: −14R) |
+
+Met 0.5% risico per trade groeide $2,000 in die periode naar ~$6,900, met een grootste daling van ~20%.
+Een backtest is geen garantie voor de toekomst.
+
+Het oorspronkelijke **confluence**-systeem (8 timeframes, dagminimum) staat nog in de code:
+`strategy: name: confluence`. Over 2 jaar was het in elk kwartaal verliesgevend (−0.16R per trade).
+
 | Agent | Bestand | Taak |
 |---|---|---|
 | Chart Agent | `tradingagent/agents/chart_agent.py` | Leest elke minuut de 8 timeframes, scoort per timeframe trend / momentum / mean-reversion, combineert dat met leerbare gewichten tot één *confluence*-score, weegt het futures-sentiment mee (funding rate, open interest, long/short-verhouding) en beslist zelf of er een trade is. Plaatst de SL achter de swing (ATR-gebaseerd) en de TP op een vaste R:R. Voert zelf niets uit. |

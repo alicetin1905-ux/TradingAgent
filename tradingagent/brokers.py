@@ -85,6 +85,7 @@ class Broker:
     def reprice(self, trade: dict, now_ms: int, timeout_min: int) -> dict | None: ...
     def cancel_entry(self, trade: dict) -> None: ...
     def reconcile(self, trade: dict | None, now_ms: int) -> dict: ...
+    def move_stop(self, trade: dict, new_sl: float) -> dict: ...
 
 
 # ======================================================================= paper
@@ -146,6 +147,9 @@ class PaperBroker(Broker):
 
     def reconcile(self, trade, now_ms):
         return {}   # paper: de 1m-replay in poll() haalt gemiste tijd vanzelf in
+
+    def move_stop(self, trade, new_sl):
+        return {}   # paper: poll() leest de stop uit de database
 
     # ---------------------------------------------------------------- poll
     def poll(self, trade, now_ms):
@@ -382,6 +386,15 @@ class CcxtBroker(Broker):
 
     def cancel_entry(self, trade):
         self._cancel((trade.get("order_ids") or {}).get("entry"))
+
+    def move_stop(self, trade, new_sl):
+        """Nieuwe stop eerst plaatsen, dan de oude annuleren (nooit zonder stop)."""
+        ids = dict(trade["order_ids"])
+        contracts = ids.get("contracts") or self._contracts(trade.get("remaining_amount") or trade["amount"])
+        new_id = self._stop(trade["side"], contracts, new_sl)
+        self._cancel(ids.get("sl"), trigger=True)
+        ids["sl"] = new_id
+        return {"order_ids": ids, "stop_loss": self._px(new_sl)}
 
     def reconcile(self, trade, now_ms):
         """Database vs exchange. Herstelt een ontbrekende stop en adopteert een onbekende positie."""

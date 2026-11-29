@@ -1,3 +1,4 @@
+import numpy as np
 import json
 import pandas as pd
 import pytest
@@ -269,6 +270,7 @@ def test_params_persist(tmp_path):
 # ---------------------------------------------------------- orchestrator
 def test_backtest_respects_daily_quota(randomwalk, tmp_path):
     cfg = Config(data_dir=str(tmp_path))
+    cfg.strategy.name = "confluence"      # dagminimum hoort bij het confluence-systeem
     end = int(randomwalk["1m"]["ts"].iloc[-1])
     start = end - 4 * 86_400_000
     start -= start % 86_400_000
@@ -921,3 +923,103 @@ def test_binance_dump_parsing_and_weekly_candles():
     w = _weekly_from_daily(d)
     assert list(w["ts"]) == [mon - 7 * D, mon, mon + 7 * D]
     assert w.loc[mon, "open"] == 2 and w.loc[mon, "high"] == 7 and w.loc[mon, "close"] == 5 and w.loc[mon, "volume"] == 3
+
+
+# ------------------------------------------------------------ trend-strategie
+def _frame(closes, tf_ms, start=0, spread=0.002, vol=1.0):
+    rows = []
+    for i, c in enumerate(closes):
+        o = closes[i - 1] if i else c
+        rows.append((start + i * tf_ms, o, max(o, c) * (1 + spread), min(o, c) * (1 - spread), c, vol))
+    df = pd.DataFrame(rows, columns=["ts", "open", "high", "low", "close", "volume"])
+    return df.set_index("ts", drop=False)
+
+
+def test_trend_donchian_short_breakout_and_gates():
+    from tradingagent.strategies.trend import TrendStrategy
+    H = 3_600_000
+    d1 = _frame(list(np.linspace(200, 100, 300)), 86_400_000)                 # dalende dagtrend: prijs onder EMA 200
+    h1 = _frame([100.0] * 120 + [94.0], H, start=300 * 86_400_000 - 121 * H)  # laatste uur breekt onder het kanaal
+    h4 = _frame([100.0] * 80, 4 * H, start=300 * 86_400_000 - 80 * 4 * H)
+    frames = {"1h": h1, "4h": h4, "1d": d1}
+    ts = TrendStrategy()
+    sigs = ts.entries(frames, 300 * 86_400_000, 94.0, [])
+    dc = [s for s in sigs if s.setup == "donchian"]
+    assert len(dc) == 1 and dc[0].direction == "short" and dc[0].force_market
+    assert dc[0].stop_loss > 94.0 > dc[0].take_profit and dc[0].max_hold_hours == 240
+    assert dc[0].breakeven_at_r == 0.0                                        # geen gedeeltelijke winstname
+    assert ts.entries(frames, 300 * 86_400_000 + 60_000, 94.0, []) == []     # zelfde candle: niet opnieuw
+    # poorten: er loopt al een donchian-trade, of een tegengestelde positie
+    ts2 = TrendStrategy()
+    s = ts2.entries(frames, 0, 94.0, [{"setup": "donchian", "side": "short"}])
+    assert all(not x.actionable for x in s if x.setup == "donchian")
+    ts3 = TrendStrategy()
+    s = ts3.entries(frames, 0, 94.0, [{"setup": "supertrend", "side": "long"}])
+    assert all(not x.actionable for x in s if x.setup == "donchian")
+
+
+def test_trend_supertrend_state_and_exit():
+    from tradingagent.strategies.trend import TrendStrategy
+    H4 = 14_400_000
+    up = list(np.linspace(100, 200, 260))
+    ts = TrendStrategy()
+    frames = {"4h": _frame(up, H4)}
+    st = ts.status({**frames}, 200.0)["setups"]["supertrend"]
+    assert st["richting"] == "groen" and st["staat"] == "long"
+    trade = {"setup": "supertrend", "status": "open", "side": "long", "entry_time": 0, "stop_loss": 150.0}
+    act = ts.manage(trade, frames)
+    assert act and act[0] == "stop" and act[1] > 150.0                         # stop schuift mee met de lijn
+    crash = up + list(np.linspace(195, 120, 30))
+    act = TrendStrategy().manage(trade, {"4h": _frame(crash, H4)})
+    assert act == ("close", "supertrend_omslag")
+    assert TrendStrategy().manage({**trade, "setup": "donchian"}, frames) is None
+
+
+def test_execution_allows_one_trade_per_setup_without_opposite(tmp_path):
+    m = FakeMarket([(T0 + i * 60_000, 50_000, 50_010, 49_990, 50_000, 1) for i in range(5)])
+    ex, st, cfg = mk_exec(m, tmp_path, risk_per_trade_usd=0, risk_per_trade_pct=0.5, order_type="market",
+                          adaptive_risk=False)
+    ex.max_positions = 2
+    m.clock_ms = T0 + 60_000
+
+    def sig(side, setup):
+        s = mk_signal(side, 50_000, 49_500 if side == "long" else 50_500, 55_000 if side == "long" else 45_000)
+        s.setup, s.breakeven_at_r = setup, 0.0
+        return s
+    assert ex.execute(sig("long", "donchian"), 1, T0 + 60_000)
+    assert ex.evaluate(sig("long", "donchian"), T0 + 60_000)[1].startswith("er loopt al een donchian")
+    assert ex.evaluate(sig("short", "supertrend"), T0 + 60_000)[1] == "tegengestelde positie staat open"
+    assert ex.execute(sig("long", "supertrend"), 2, T0 + 60_000)
+    assert len(st.open_trades()) == 2
+    assert "maximaal 2 posities" in ex.evaluate(sig("long", "x"), T0 + 60_000)[1]
+    state = ex.state(T0 + 60_000, 50_000)
+    assert len(state["positions"]) == 2 and {p["setup"] for p in state["positions"]} == {"donchian", "supertrend"}
+    t = st.open_trades()[1]
+    ex.move_stop(t, 49_800)
+    assert st.open_trades()[1]["stop_loss"] == 49_800
+    ex.move_stop(st.open_trades()[1], 49_000)                                 # nooit terug
+    assert st.open_trades()[1]["stop_loss"] == 49_800
+    assert ex.close_trade(st.open_trades()[0], T0 + 60_000, "test")["status"] == "closed"
+    assert len(st.open_trades()) == 1
+
+
+def test_trend_config_overrides_risk():
+    from tradingagent.config import apply_strategy
+    cfg = Config()
+    eff = apply_strategy(cfg)
+    assert eff.risk.risk_per_trade_usd == 0 and eff.risk.risk_per_trade_pct == 0.5
+    assert not eff.risk.adaptive_risk and eff.risk.max_drawdown_pct == 30 and eff.schedule.min_trades_per_day == 0
+    assert cfg.risk.risk_per_trade_usd == 50                                  # origineel onaangeroerd
+    cfg.strategy.name = "confluence"
+    assert apply_strategy(cfg) is cfg
+
+
+def test_backtest_runs_with_trend_strategy(randomwalk, tmp_path):
+    cfg = Config(data_dir=str(tmp_path))                     # standaard: strategy trend
+    end = int(randomwalk["1m"]["ts"].iloc[-1])
+    start = end - 4 * 86_400_000
+    res = run_backtest(cfg, randomwalk, start, end, step_minutes=15)
+    for t in res["trades"]:
+        assert t["setup"] in ("donchian", "supertrend")
+        assert t["partial_done"] in (0, None)                  # trend: geen gedeeltelijke winstname
+    assert res["stats"]["trades"] == len(res["trades"])

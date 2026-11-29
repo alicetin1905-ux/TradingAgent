@@ -59,7 +59,7 @@ MIGRATIONS = {
         "order_type": "TEXT", "entry_limit": "REAL", "entry_deadline": "INTEGER",
         "remaining_amount": "REAL", "partial_done": "INTEGER DEFAULT 0", "partial_price": "REAL",
         "partial_pnl": "REAL DEFAULT 0", "best_price": "REAL", "created_time": "INTEGER",
-        "entry_mode": "TEXT", "funding": "REAL DEFAULT 0", "partial_fraction": "REAL", "trail_r": "REAL",
+        "entry_mode": "TEXT", "setup": "TEXT", "max_hold_hours": "REAL", "funding": "REAL DEFAULT 0", "partial_fraction": "REAL", "trail_r": "REAL",
     },
     "reviews": {"news": "TEXT"},
 }
@@ -131,6 +131,10 @@ class Storage:
 
     def get_trade(self, trade_id: int) -> dict | None:
         return self._trade(self.conn.execute("SELECT * FROM trades WHERE id = ?", (trade_id,)).fetchone())
+
+    def open_trades(self) -> list[dict]:
+        return [self._trade(r) for r in self.conn.execute(
+            "SELECT * FROM trades WHERE status IN ('pending', 'open') ORDER BY id").fetchall()]
 
     def open_trade(self) -> dict | None:
         return self._trade(self.conn.execute(

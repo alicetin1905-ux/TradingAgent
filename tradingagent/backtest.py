@@ -46,10 +46,10 @@ def run_backtest(cfg: Config, data: dict[str, pd.DataFrame], start_ms: int, end_
         days.add(t // 86_400_000)
         t += step
     # open positie aan het eind sluiten tegen de laatste prijs
-    open_t = storage.open_trade()
-    if open_t:
-        ex = orch.execution.broker.close(open_t, end_ms, "backtest_end")
-        orch.execution._finalize(open_t, ex)
+    for open_t in storage.open_trades():
+        if open_t["status"] == "open":
+            ex = orch.execution.broker.close(open_t, end_ms, "backtest_end")
+            orch.execution._finalize(open_t, ex)
 
     if storage_path:   # eindtoestand wegschrijven zodat het dashboard de backtest kan tonen
         market.clock_ms = end_ms
