@@ -524,7 +524,7 @@ function renderReview(s){
   $("r-fees").textContent = st.fees != null ? usd(st.fees) : "—"; $("r-canc").textContent = st.cancelled ?? 0;
   $("r-n").textContent = st.trades ?? 0; $("r-pf").textContent = st.profit_factor ?? "—"; $("r-avgr").textContent = st.avg_r == null ? "—" : signed(st.avg_r, 2);
   const changesCount = s.events?.counts?.changes ?? 0;
-  $("r-pill").textContent = `${st.trades ?? 0} REVIEWS · ${changesCount} AANP.`;
+  $("r-pill").textContent = `${s.events?.counts?.reviews ?? 0} REVIEWS · ${changesCount} AANP.`;
   const trades = (s.trades || []).slice(0, 36).reverse(), strip = $("r-strip");
   $("r-strip-n").textContent = trades.length ? `${trades.length} trades` : "";
   const maxR = Math.max(2, ...trades.map(t => Math.abs(t.pnl_r || 0)));
