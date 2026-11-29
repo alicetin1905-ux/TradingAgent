@@ -56,6 +56,11 @@ def cmd_run(cfg, args):
                  "als je dat echt wilt (test eerst met mode: paper en testnet).")
     orch = build(cfg)
     orch.publish = True
+    try:   # na een herstart eerst controleren wat er echt bij de exchange openstaat
+        for note in orch.execution.reconcile(orch.market.now_ms()):
+            log.warning("Reconciliatie: %s", note)
+    except Exception:
+        log.exception("Reconciliatie mislukt - controleer de positie handmatig op de exchange")
     if args.dashboard:
         import threading
 

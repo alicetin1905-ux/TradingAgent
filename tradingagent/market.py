@@ -130,6 +130,9 @@ class MarketData:
     def futures(self, now_ms: int) -> dict | None:
         return None
 
+    def funding_rate_at(self, ts_ms: int) -> float | None:
+        return None
+
     def now_ms(self) -> int:
         return int(time.time() * 1000)
 
@@ -184,6 +187,19 @@ class LiveMarketData(MarketData):
         t = self.ex.fetch_ticker(self.symbol)
         return float(t["last"])
 
+    def funding_rate_at(self, ts_ms: int) -> float | None:
+        """Actuele funding rate (5 min gecachet)."""
+        c = getattr(self, "_funding_cache", None)
+        if c and ts_ms - c[0] < 300_000:
+            return c[1]
+        try:
+            rate = self.ex.fetch_funding_rate(self.symbol).get("fundingRate")
+        except Exception as e:
+            log.debug("funding rate: %s", e)
+            return c[1] if c else None
+        self._funding_cache = (ts_ms, rate)
+        return rate
+
     def futures(self, now_ms: int) -> dict | None:
         """Live futures-data, 5 minuten gecachet. Bij een fout: laatste bekende waarde of None."""
         if self._fut_cache and now_ms - self._fut_cache[0] < 300_000:
@@ -221,6 +237,13 @@ class HistoricalMarketData(MarketData):
 
     def futures(self, now_ms: int) -> dict | None:
         return futures_snapshot(self.fut, now_ms) or None if self.fut else None
+
+    def funding_rate_at(self, ts_ms: int) -> float | None:
+        f = self.fut.get("funding")
+        if f is None or f.empty:
+            return None
+        f = f[f["ts"] <= ts_ms]
+        return float(f["value"].iloc[-1]) if not f.empty else None
 
     def now_ms(self) -> int:
         return self.clock_ms

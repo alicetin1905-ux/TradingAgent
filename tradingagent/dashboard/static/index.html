@@ -237,6 +237,7 @@ header{position:relative;z-index:2;display:flex;align-items:center;gap:20px;flex
         <text x="120" y="139" class="lbl" text-anchor="middle">CONFLUENCE</text>
       </svg>
       <div class="kv">
+        <span class="k">Regime</span><span class="v" id="c-regime">—</span>
         <span class="k">Agreement</span><span class="v" id="c-agree">—</span>
         <span class="k">Drempel</span><span class="v" id="c-thr">—</span>
         <span class="k">Zekerheid</span><span class="v" id="c-conf">—</span>
@@ -248,6 +249,9 @@ header{position:relative;z-index:2;display:flex;align-items:center;gap:20px;flex
     <div class="tfgrid" id="c-tfs"></div>
     <div class="sec"><span>Futures- &amp; nieuws-sentiment</span><b id="c-fut-w"></b></div>
     <div class="tfgrid" id="c-fut"></div>
+    <div class="sec"><span>Niveaus &amp; macro</span><b id="c-macro-n"></b></div>
+    <div class="chips" id="c-levels" style="margin-top:0"></div>
+    <div class="mono muted" style="font-size:11px;margin-top:8px" id="c-macro"></div>
     <div class="sec"><span>Beslissing</span><b id="c-age"></b></div>
     <ul class="reasons" id="c-reasons"></ul>
     <div class="foot"><span id="c-foot1">—</span><span id="c-foot2">—</span></div>
@@ -272,6 +276,8 @@ header{position:relative;z-index:2;display:flex;align-items:center;gap:20px;flex
         <div class="muted mono" style="font-size:10px;margin-top:5px" id="e-risk-why"></div></div>
       <div class="meter"><div class="row"><span>Dagverlies</span><span class="mono" id="e-day">—</span></div>
         <div class="track"><i id="e-day-bar"></i></div></div>
+      <div class="meter"><div class="row"><span>Weekverlies</span><span class="mono" id="e-week">—</span></div>
+        <div class="track"><i id="e-week-bar"></i></div></div>
       <div class="meter"><div class="row"><span>Drawdown → kill switch</span><span class="mono" id="e-dd">—</span></div>
         <div class="track"><i id="e-dd-bar"></i></div></div>
     </div>
@@ -315,6 +321,8 @@ header{position:relative;z-index:2;display:flex;align-items:center;gap:20px;flex
       <div>
         <div class="sec" style="margin-top:0"><span>Bijsturing Chart Agent</span><b id="r-chg-n"></b></div>
         <div class="list" id="r-changes" style="max-height:220px"></div>
+        <div class="sec"><span>Segmenten</span><b>gem. R · winrate · n</b></div>
+        <div class="list" id="r-seg" style="max-height:200px"></div>
         <div class="sec"><span>Nieuws</span><b id="r-news-n"></b></div>
         <div class="list" id="r-news" style="max-height:230px"></div>
       </div>
@@ -345,7 +353,7 @@ const LABELS = {stop_te_krap:"stop te krap", verkeerde_richting:"verkeerde richt
   tegen_htf_trend:"tegen HTF-trend", te_volatiel:"te volatiel", te_laat_ingestapt:"te laat ingestapt", slechte_timing:"slechte timing",
   zijwaartse_markt:"zijwaartse markt", winst_weggegeven:"winst weggegeven", winst_drempel_terug:"drempel terug",
   tp_te_dichtbij:"TP te dichtbij", futures_accuracy:"futures-nauwkeurigheid", nieuws_tegen_trade:"nieuws tegen trade",
-  nieuws_tijdens_trade:"nieuws tijdens trade", nieuws_nauwkeurigheid:"nieuws-nauwkeurigheid", tp_te_ver:"TP te ver", breakeven_te_vroeg:"break-even te vroeg", tf_accuracy:"timeframe-nauwkeurigheid"};
+  nieuws_tijdens_trade:"nieuws tijdens trade", nieuws_nauwkeurigheid:"nieuws-nauwkeurigheid", segment_verliest:"segment verliest", tp_te_ver:"TP te ver", breakeven_te_vroeg:"break-even te vroeg", tf_accuracy:"timeframe-nauwkeurigheid"};
 const lbl = c => LABELS[c] || c;
 
 /* ---------- tooltip ---------- */
@@ -394,6 +402,8 @@ function renderChart(c){
     x1 = 120 + 113*Math.cos(a), y1 = 125 - 113*Math.sin(a);
     return `<line x1="${x0}" y1="${y0}" x2="${x1}" y2="${y1}" stroke="#fbbf24" stroke-width="2" stroke-dasharray="2 2"/>`; }).join("");
   const val = $("c-val"); val.textContent = signed(v); val.style.fill = Math.abs(v) >= thr ? (v > 0 ? "#34d399" : "#fb7185") : "#dbe6ff";
+  const rg = c.regime || {}, rgCol = {trend: "var(--long)", zijwaarts: "var(--chart)", chaos: "var(--short)"}[rg.name] || "var(--muted)";
+  $("c-regime").innerHTML = rg.name ? `<span style="color:${rgCol}">${esc(rg.name)}</span> · ADX ${num(rg.adx_1h, 0)}${c.entry_mode && c.direction !== "none" ? " · " + esc(c.entry_mode) : ""}` : "—";
   $("c-agree").textContent = pct(c.agreement, 0) + "  (min " + pct(c.min_agreement, 0) + ")";
   $("c-thr").textContent = "±" + num(thr, 2) + (c.forced ? "  dagminimum" : "");
   $("c-conf").textContent = num(c.confidence);
@@ -436,6 +446,15 @@ function renderChart(c){
       [["Nieuws (6 uur)", n.count + " koppen"], ["Bullish / bearish", n.bullish + " / " + n.bearish], ["Score", signed(n.score, 2)],
        ["Gewicht", pct(c.w_news, 0)]]) : `<div class="tf"><span class="n" style="width:auto">Nieuws</span><span></span><span class="s muted">geen recente koppen</span></div>`;
   fb.querySelectorAll(".tf[data-tip]").forEach(el => bindTip(el, () => JSON.parse(el.dataset.tip)));
+  const lv = (c.levels || []).slice().sort((x, y) => y.price - x.price);
+  $("c-levels").innerHTML = lv.map(L => `<span class="chip" style="background:rgba(34,211,238,.08);border-color:rgba(34,211,238,.3);color:#c6f6ff">${esc(L.name)} ${usd(L.price, 0)}</span>`).join("")
+    + (c.level_adjustments || []).map(x => `<span class="chip ok">${esc(x)}</span>`).join("");
+  const mc = c.macro || {}, bo = mc.blackout, up = (mc.upcoming || [])[0];
+  const blocked = Object.keys(c.blocked_segments || {});
+  $("c-macro-n").textContent = bo ? "BLACKOUT" : "";
+  $("c-macro").innerHTML = (bo ? `<span style="color:var(--warn)">⏸ geen nieuwe trades: ${esc(bo.title)} (${esc(bo.when)})</span>`
+      : up ? `Volgend macro-event: ${esc(up.title)} · ${dt(up.ts)}` : "Geen grote macro-events deze week")
+    + (blocked.length ? `<br><span style="color:var(--short)">Geblokkeerd door Review Agent: ${blocked.map(esc).join(", ")}</span>` : "");
   const rs = c.reasons || [];
   $("c-reasons").innerHTML = rs.map(r => `<li class="${dir !== "none" && r.startsWith(dir) ? "ok" : ""}">${esc(r)}</li>`).join("") || "<li>—</li>";
   $("c-age").textContent = "analyse " + ago(c.ts, lastState?.server_time ?? Date.now());
@@ -470,13 +489,15 @@ function renderExec(e, s){
   const d = e.equity - e.capital; const de = $("e-delta");
   de.textContent = `${sgnUsd(d)} (${(d/e.capital*100).toFixed(2)}%) t.o.v. ${usd(e.capital,0)} start`; de.className = "delta " + (d >= 0 ? "up" : "down");
   spark($("e-spark"), s.equity_curve, "#a78bfa");
-  $("e-lev").textContent = `max ${e.max_leverage}× leverage`;
   const baseRisk = e.capital * 0.025;
   $("e-risk").textContent = `${usd(e.risk_usd)}  ·  ${num(e.risk_pct, 2)}%`;
   $("e-risk-bar").style.width = Math.min(100, e.risk_usd / Math.max(baseRisk, e.risk_usd) * 100) + "%";
   $("e-risk-why").textContent = e.risk_reason || "";
   $("e-day").textContent = `${sgnUsd(e.day_pnl)} / -${usd(e.day_limit,0)}`;
   meter("e-day-bar", Math.max(0, -e.day_pnl) / e.day_limit);
+  if (e.week_limit) { $("e-week").textContent = `${sgnUsd(e.week_pnl)} / -${usd(e.week_limit, 0)}`;
+    meter("e-week-bar", Math.max(0, -(e.week_pnl || 0)) / e.week_limit); }
+  $("e-lev").textContent = `max ${e.max_leverage}× · funding ${e.funding_rate != null ? (e.funding_rate * 100).toFixed(4) + "%" : "—"} · volgende ${e.next_funding ? new Date(e.next_funding).toISOString().slice(11, 16) + " UTC" : "—"}`;
   $("e-dd").textContent = `${num(e.drawdown_pct, 1)}% / ${e.max_drawdown_pct}%`;
   meter("e-dd-bar", e.drawdown_pct / e.max_drawdown_pct);
   const q = s.quota || {}, sch = s.meta?.schedule || {min:1,max:3}, n = q.trades_today ?? 0;
@@ -509,6 +530,7 @@ function renderExec(e, s){
       <span class="tick" style="left:${Math.min(94, at(p.take_profit))}%">TP ${usd(p.take_profit,0)}</span></div>
     <div class="kv" style="margin-top:22px"><span class="k">Entry</span><span class="v">${usd(p.entry_price,1)}</span>
       <span class="k">Risico</span><span class="v">${usd(p.risk_amount)}</span>
+      <span class="k">Funding</span><span class="v">${p.funding ? sgnUsd(-p.funding) : "$0.00"}</span>
       <span class="k">1e winstname</span><span class="v">${p.partial_done ? `✓ ${usd(p.partial_price,0)} (+${usd(p.partial_pnl)}) · rest ${num(p.remaining_amount,4)} BTC` : p.partial_level ? `bij ${usd(p.partial_level,0)}` : "uit"}</span></div></div>`;
   $("e-pos-age").textContent = "geopend " + ago(p.entry_time, s.server_time);
 }
@@ -541,15 +563,20 @@ function renderReview(s){
     const win = v.outcome === "win", R = v.pnl_r;
     el.innerHTML = `<div class="h"><span>#${v.trade_id} · ${esc((v.side||"").toUpperCase())} · ${esc(v.exit_reason||"")}</span>
         <span class="${win ? "up" : "down"}">${signed(R, 2)}R</span></div>
-      <div class="chips">${v.diagnoses.length ? v.diagnoses.map(d => `<span class="chip" style="${d.status === "afwachten" ? "opacity:.55;border-style:dashed" : ""}" title="${d.status === "afwachten" ? "wacht tot het patroon vaker voorkomt" : "bijgestuurd"}">${esc(lbl(d.code))}${d.count ? ` ${d.count}/${d.needed}` : ""}</span>`).join("") : `<span class="chip ok">geen fouten gevonden</span>`}</div>
+      <div class="chips">${v.diagnoses.length ? v.diagnoses.map(d => `<span class="chip" style="${d.status === "afwachten" ? "opacity:.55;border-style:dashed" : d.status === "verworpen_na_test" ? "text-decoration:line-through;opacity:.7" : ""}" title="${d.status === "afwachten" ? "wacht tot het patroon vaker voorkomt" : d.status === "verworpen_na_test" ? "aanpassing getest en niet beter bevonden" : "bijgestuurd"}">${esc(lbl(d.code))}${d.count ? ` ${d.count}/${d.needed}` : ""}</span>`).join("") : `<span class="chip ok">geen fouten gevonden</span>`}</div>
       <div class="more">MFE <b>${num(v.mfe_r,2)}R</b> · MAE <b>${num(v.mae_r,2)}R</b><br>
-        ${v.diagnoses.map(d => `• ${esc(d.uitleg)}`).join("<br>")}
+        ${v.diagnoses.map(d => `• ${esc(d.uitleg)}${d.test ? ` <b>Getest op ${d.test.n} trades:</b> ${signed(d.test.oud_r, 2)}R → ${signed(d.test.nieuw_r, 2)}R (${d.status === "toegepast" ? "doorgevoerd" : "verworpen"})` : ""}`).join("<br>")}
         ${v.adjustments.length ? "<br><b>Aanpassingen:</b> " + v.adjustments.map(a => `${esc(a.param)} ${num(a.old,2)}→${num(a.new,2)}`).join(", ") : ""}
         ${v.news?.voor_entry ? `<br><b>Nieuws vóór entry:</b> ${v.news.voor_entry.bullish}▲ ${v.news.voor_entry.bearish}▼ (score ${signed(v.news.voor_entry.score, 2)})` : ""}
         ${v.claude ? `<br><b>Claude:</b> ${esc(v.claude)}` : ""}</div>`;
     el.addEventListener("click", () => { el.classList.toggle("open"); el.classList.contains("open") ? openReviews.add(v.id) : openReviews.delete(v.id); });
     list.appendChild(el); });
 
+  const seg = Object.entries(s.segments || {}).filter(([k]) => !k.startsWith("verplicht:nee")).sort((a, b) => b[1].n - a[1].n).slice(0, 10);
+  const blockedNow = (s.chart && s.chart.blocked_segments) || {};
+  $("r-seg").innerHTML = seg.length ? seg.map(([k, v]) => `<div class="chg"><span>${esc(k)}${blockedNow[k] ? ' <span style="color:var(--short)">⛔</span>' : ""}</span>
+      <span class="${v.avg_r >= 0 ? "up" : "down"}">${signed(v.avg_r, 2)}R · ${pct(v.winrate, 0)} · ${v.n}</span></div>`).join("")
+    : `<div class="empty">Nog geen segmenten (na de eerste reviews)</div>`;
   const news = s.news || [], nbox = $("r-news");
   $("r-news-n").textContent = news.length ? `${news.filter(x => x.label === "bullish").length}▲ ${news.filter(x => x.label === "bearish").length}▼ · ${news[0].method}` : "";
   nbox.innerHTML = news.length ? news.map(x => { const col = x.label === "bullish" ? "var(--long)" : x.label === "bearish" ? "var(--short)" : "var(--muted)";

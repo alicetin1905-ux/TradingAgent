@@ -59,6 +59,7 @@ MIGRATIONS = {
         "order_type": "TEXT", "entry_limit": "REAL", "entry_deadline": "INTEGER",
         "remaining_amount": "REAL", "partial_done": "INTEGER DEFAULT 0", "partial_price": "REAL",
         "partial_pnl": "REAL DEFAULT 0", "best_price": "REAL", "created_time": "INTEGER",
+        "entry_mode": "TEXT", "funding": "REAL DEFAULT 0",
     },
     "reviews": {"news": "TEXT"},
 }
@@ -153,6 +154,18 @@ class Storage:
             "SELECT COALESCE(SUM(pnl), 0) AS p FROM trades WHERE status = 'closed' AND exit_time >= ?",
             (ts_ms,)).fetchone()
         return float(r["p"])
+
+    def recent_closed_signals(self, n: int) -> list[dict]:
+        """Signalen (met snapshot) van de laatste n gesloten trades, plus hun trade-resultaat."""
+        rows = self.conn.execute(
+            "SELECT t.id AS trade_id, t.pnl_r, t.entry_time, s.* FROM trades t JOIN signals s ON s.id = t.signal_id "
+            "WHERE t.status = 'closed' ORDER BY t.id DESC LIMIT ?", (n,)).fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            d["snapshot"] = json.loads(d["snapshot"] or "{}")
+            out.append(d)
+        return out
 
     def due_reviews(self, now_ms: int) -> list[dict]:
         rows = self.conn.execute(

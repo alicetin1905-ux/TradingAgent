@@ -80,6 +80,13 @@ class RiskConfig:
     # eruit, de stop gaat naar break-even en de rest loopt met een meeschuivende stop.
     partial_tp_fraction: float = 0.5     # 0 = uit
     trail_r: float = 1.0                 # afstand van de meeschuivende stop, in R
+    limit_reprices: int = 1              # directe limit-order niet gevuld: zo vaak opnieuw plaatsen
+    max_weekly_loss_usd: float = 300.0   # weekverlieslimiet (maandag 00:00 UTC); 0 = uit
+    quality_sizing: bool = True          # positiegrootte naar signaalkwaliteit ...
+    min_quality_factor: float = 0.6      # ... randgeval krijgt 60% van het risico
+    funding_interval_hours: float = 8.0  # OKX: funding om 00:00, 08:00 en 16:00 UTC
+    expensive_funding_pct: float = 0.03  # funding (per 8u) die als duur telt
+    funding_avoid_minutes: int = 15      # geen entry zo kort voor een dure funding
     max_hold_hours: float = 24.0         # sluiten na zoveel uur als de eerste winstname niet gehaald is
     runner_max_hold_hours: float = 72.0  # harde limiet voor het restant na de eerste winstname
     margin_mode: str = "isolated"
@@ -105,10 +112,30 @@ class NewsConfig:
 
 
 @dataclass
+class MacroConfig:
+    enabled: bool = True
+    url: str = "https://nfs.faireconomy.media/ff_calendar_thisweek.json"
+    countries: list = field(default_factory=lambda: ["USD"])
+    impacts: list = field(default_factory=lambda: ["High"])
+    before_minutes: int = 60          # geen nieuwe trades vanaf 60 min voor ...
+    after_minutes: int = 60           # ... tot 60 min na een belangrijk event
+    refresh_hours: float = 6.0
+
+
+@dataclass
 class ReviewConfig:
     learning: bool = True        # false = Review Agent analyseert wel, maar past niets aan
     min_occurrences: int = 3     # diagnose moet zo vaak voorkomen ...
     window: int = 10             # ... in de laatste zoveel trades voordat er bijgestuurd wordt
+    # Elke aanpassing eerst doorrekenen op de laatste trades; alleen doorvoeren als hij beter was
+    test_changes: bool = True
+    test_trades: int = 20
+    test_min_trades: int = 5     # minder testbare trades: aanpassing gaat door zoals vroeger
+    test_margin_r: float = 0.25  # nieuwe waarde moet minstens zoveel R beter zijn geweest
+    # Segmenten (richting, sessie, regime, modus, verplicht) die structureel verliezen tijdelijk blokkeren
+    segment_min_trades: int = 15
+    segment_block_avg_r: float = -0.25
+    segment_block_days: int = 14
 
 
 @dataclass
@@ -125,6 +152,7 @@ class Config:
     risk: RiskConfig = field(default_factory=RiskConfig)
     review: ReviewConfig = field(default_factory=ReviewConfig)
     news: NewsConfig = field(default_factory=NewsConfig)
+    macro: MacroConfig = field(default_factory=MacroConfig)
     llm: LLMConfig = field(default_factory=LLMConfig)
     data_dir: str = "data"
 
@@ -149,7 +177,7 @@ def _merge(dc: Any, data: dict) -> None:
         if is_dataclass(current):
             _merge(current, value)
         else:
-            setattr(dc, key, value if isinstance(current, dict) else (type(current)(value) if current is not None else value))
+            setattr(dc, key, value if isinstance(current, (dict, list)) else (type(current)(value) if current is not None else value))
 
 
 def load_config(path: str | os.PathLike | None = None) -> Config:

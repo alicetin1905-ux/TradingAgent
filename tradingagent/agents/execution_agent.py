@@ -23,6 +23,18 @@ def day_start_ms(now_ms: int) -> int:
     return int(datetime(d.year, d.month, d.day, tzinfo=timezone.utc).timestamp() * 1000)
 
 
+def week_start_ms(now_ms: int) -> int:
+    """Maandag 00:00 UTC van de huidige week."""
+    d = day_start_ms(now_ms)
+    weekday = datetime.fromtimestamp(d / 1000, tz=timezone.utc).weekday()
+    return d - weekday * 86_400_000
+
+
+def next_funding_ms(now_ms: int, interval_h: float = 8.0) -> int:
+    step = int(interval_h * 3_600_000)
+    return (now_ms // step + 1) * step
+
+
 class ExecutionAgent:
     def __init__(self, risk: RiskConfig, broker: Broker, storage: Storage, mode: str, review_delay_ms: int):
         self.risk = risk
@@ -102,6 +114,16 @@ class ExecutionAgent:
         day_budget = day_limit + day_pnl          # wat er vandaag nog verloren mag worden
         if day_budget <= 0:
             return False, f"dagverlieslimiet bereikt ({day_pnl:.2f} van -{day_limit:.2f})", 0.0
+        week_pnl = self.storage.realized_pnl_since(week_start_ms(now_ms))
+        week_budget = r.max_weekly_loss_usd + week_pnl if r.max_weekly_loss_usd > 0 else float("inf")
+        if week_budget <= 0:
+            return False, f"weekverlieslimiet bereikt ({week_pnl:.2f} van -{r.max_weekly_loss_usd:.2f})", 0.0
+        sgn = 1 if sig.direction == "long" else -1
+        fr = self.broker.funding_rate(now_ms)
+        mins = (next_funding_ms(now_ms, r.funding_interval_hours) - now_ms) / 60_000
+        if r.expensive_funding_pct > 0 and fr is not None and fr * sgn > r.expensive_funding_pct / 100 \
+                and mins <= r.funding_avoid_minutes:
+            return False, f"dure funding ({fr * 100:.3f}%) over {mins:.0f} min tegen deze richting", 0.0
 
         entry, sl, tp = sig.entry, sig.stop_loss, sig.take_profit
         long = sig.direction == "long"
@@ -120,17 +142,23 @@ class ExecutionAgent:
             return False, f"reward/risk na fees {rr:.2f} < {r.min_reward_risk}", 0.0
 
         pct, why = self.risk_pct(balance, peak)
-        risk_amount = balance * pct / 100 * risk_factor
-        if risk_amount > day_budget:              # nooit voorbij de dagverlieslimiet riskeren
-            risk_amount = day_budget
-            why += f", beperkt door dagbudget {day_budget:.2f}"
+        quality = 1.0
+        if r.quality_sizing:   # sterk signaal = vol risico, randgeval = minder
+            q = max(0.0, min(1.0, ((sig.confidence or 0) - 0.25) / 0.35))
+            quality = r.min_quality_factor + (1 - r.min_quality_factor) * q
+            why += f", signaalkwaliteit x{quality:.2f}"
+        risk_amount = balance * pct / 100 * risk_factor * quality
+        budget = min(day_budget, week_budget)
+        if risk_amount > budget:                  # nooit voorbij de dag- of weeklimiet riskeren
+            risk_amount = budget
+            why += f", beperkt door {'dag' if day_budget <= week_budget else 'week'}budget {budget:.2f}"
         loss_per_btc = abs(entry - sl) + fee_cost
         amount = risk_amount / loss_per_btc
         max_amount = balance * r.max_leverage / entry
         amount = self.broker.round_amount(min(amount, max_amount))
         if amount <= 0 or amount < self.broker.min_amount:
             return False, f"positie te klein ({amount} BTC) voor deze balans/stop", 0.0
-        return True, (f"ok: {amount} BTC, risico {risk_amount:.2f} ({pct * risk_factor:.2f}% van "
+        return True, (f"ok: {amount} BTC, risico {risk_amount:.2f} ({pct * risk_factor * quality:.2f}% van "
                       f"{balance:.2f}; {why}), R:R {rr:.2f}"), amount
 
     # ------------------------------------------------------------- status
@@ -151,11 +179,11 @@ class ExecutionAgent:
                 upnl = 0.0
             else:
                 upnl = sgn * ((price or open_t["entry_price"]) - open_t["entry_price"]) * remaining \
-                    + (open_t.get("partial_pnl") or 0) - (open_t["fees"] or 0)
+                    + (open_t.get("partial_pnl") or 0) - (open_t["fees"] or 0) - (open_t.get("funding") or 0)
             pos = {k: open_t.get(k) for k in ("id", "side", "status", "entry_time", "entry_price", "amount",
                                               "stop_loss", "initial_stop_loss", "take_profit", "breakeven_done",
                                               "risk_amount", "entry_deadline", "partial_done", "partial_price",
-                                              "partial_pnl", "best_price", "order_type")}
+                                              "partial_pnl", "best_price", "order_type", "entry_mode", "funding")}
             pos.update(remaining_amount=remaining, partial_level=partial_level(open_t, r),
                        unrealized_pnl=round(upnl, 2),
                        unrealized_r=round(upnl / open_t["risk_amount"], 2) if open_t["risk_amount"] else 0.0)
@@ -166,6 +194,9 @@ class ExecutionAgent:
             "max_drawdown_pct": r.max_drawdown_pct, "risk_pct": pct,
             "risk_usd": round(eq * pct / 100, 2), "risk_reason": why,
             "day_pnl": round(day_pnl, 2), "day_limit": round(day_limit, 2),
+            "week_pnl": round(self.storage.realized_pnl_since(week_start_ms(now_ms)), 2),
+            "week_limit": r.max_weekly_loss_usd, "funding_rate": self.broker.funding_rate(now_ms),
+            "next_funding": next_funding_ms(now_ms, r.funding_interval_hours),
             "max_leverage": r.max_leverage, "halted": bool(self.storage.get_kv("halted")),
             "position": pos,
         }
@@ -180,8 +211,9 @@ class ExecutionAgent:
         stub = {"side": sig.direction, "entry_price": sig.entry, "initial_stop_loss": sig.stop_loss,
                 "stop_loss": sig.stop_loss, "take_profit": sig.take_profit, "breakeven_at_r": sig.breakeven_at_r}
         order_type = "market" if force_market else self.risk.order_type
+        timeout = sig.entry_timeout_min or self.risk.entry_timeout_minutes
         res = self.broker.place_entry(sig.direction, amount, sig.entry, sig.stop_loss, sig.take_profit, stub, now_ms,
-                                      order_type=order_type)
+                                      order_type=order_type, timeout_min=timeout)
         sl, tp = sig.stop_loss, sig.take_profit
         if res["status"] == "open":
             price = res["price"]
@@ -192,7 +224,7 @@ class ExecutionAgent:
             price = res["limit"]
         trade = {
             "signal_id": signal_id, "mode": self.mode, "side": sig.direction, "status": res["status"],
-            "order_type": order_type, "created_time": now_ms,
+            "order_type": order_type, "created_time": now_ms, "entry_mode": sig.entry_mode, "funding": 0.0,
             "entry_time": res.get("time", now_ms), "entry_price": price, "amount": res["amount"],
             "remaining_amount": res["amount"], "entry_limit": res.get("limit"), "entry_deadline": res.get("deadline"),
             "stop_loss": sl, "initial_stop_loss": sl, "take_profit": tp,
@@ -202,8 +234,8 @@ class ExecutionAgent:
         }
         trade["id"] = self.storage.add_trade(trade)
         if res["status"] == "pending":
-            log.info("LIMIT-ORDER #%s %s %.4f BTC @ %.2f (geldig %d min) SL %.2f TP %.2f (%s)",
-                     trade["id"], sig.direction.upper(), res["amount"], price, self.risk.entry_timeout_minutes,
+            log.info("LIMIT-ORDER #%s %s %.4f BTC @ %.2f (%s, geldig %d min) SL %.2f TP %.2f (%s)",
+                     trade["id"], sig.direction.upper(), res["amount"], price, sig.entry_mode, timeout,
                      sl, tp, reason)
         else:
             log.info("TRADE GEOPEND #%s %s %.4f BTC @ %.2f SL %.2f TP %.2f (%s)",
@@ -226,8 +258,9 @@ class ExecutionAgent:
             self.storage.update_trade(trade["id"], **upd)
             trade.update(upd)
         if trade["status"] == "cancelled":
-            log.info("Limit-order #%s niet gevuld binnen %d min - geannuleerd", trade["id"],
-                     self.risk.entry_timeout_minutes)
+            if self._reprice(trade, now_ms):
+                return None
+            log.info("Limit-order #%s niet gevuld - geannuleerd", trade["id"])
             return None
         if was_pending and trade["status"] == "open":
             log.info("LIMIT-ORDER GEVULD #%s %s %.4f BTC @ %.2f", trade["id"], trade["side"].upper(),
@@ -239,20 +272,85 @@ class ExecutionAgent:
             limit = self.risk.runner_max_hold_hours if trade.get("partial_done") else self.risk.max_hold_hours
             if now_ms - trade["entry_time"] >= limit * 3_600_000:
                 exit_info = self.broker.close(trade, now_ms, "max_hold_time")
+            elif self._expensive_funding_ahead(trade, now_ms):
+                exit_info = self.broker.close(trade, now_ms, "dure_funding")
         if exit_info is None:
             return None
         return self._finalize(trade, exit_info)
+
+    def _reprice(self, trade: dict, now_ms: int) -> bool:
+        """Directe limit-entry niet gevuld: één keer opnieuw plaatsen op de actuele prijs, als die nog
+        dicht bij de oorspronkelijke entry ligt. Terugval-entries verlopen gewoon."""
+        ids = trade.get("order_ids") or {}
+        if trade.get("entry_mode") == "pullback" or ids.get("reprices", 0) >= self.risk.limit_reprices:
+            return False
+        res = self.broker.reprice(trade, now_ms, self.risk.entry_timeout_minutes)
+        if not res:
+            return False
+        shift = res["limit"] - trade["entry_limit"]
+        if abs(shift) > 0.5 * abs(trade["entry_limit"] - trade["initial_stop_loss"]):
+            self.broker.cancel_entry({**trade, "order_ids": res["order_ids"]})
+            return False
+        values = dict(status="pending", entry_limit=res["limit"], entry_price=res["limit"],
+                      entry_deadline=res["deadline"], entry_time=now_ms,
+                      stop_loss=trade["stop_loss"] + shift, initial_stop_loss=trade["initial_stop_loss"] + shift,
+                      take_profit=trade["take_profit"] + shift, best_price=res["limit"],
+                      order_ids={**res["order_ids"], "reprices": ids.get("reprices", 0) + 1})
+        self.storage.update_trade(trade["id"], **values)
+        log.info("Limit-order #%s niet gevuld - opnieuw geplaatst op %.2f (verschoven %.2f)", trade["id"],
+                 res["limit"], shift)
+        return True
+
+    def _expensive_funding_ahead(self, trade: dict, now_ms: int) -> bool:
+        """Positie die nog niet in de plus staat sluiten vlak voor een dure funding-betaling."""
+        r = self.risk
+        if trade.get("partial_done") or r.expensive_funding_pct <= 0:
+            return False
+        mins = (next_funding_ms(now_ms, r.funding_interval_hours) - now_ms) / 60_000
+        if mins > 10:
+            return False
+        fr = self.broker.funding_rate(now_ms)
+        sgn = 1 if trade["side"] == "long" else -1
+        if fr is None or fr * sgn <= r.expensive_funding_pct / 100:
+            return False
+        price = self.broker.last_price(now_ms)
+        upnl_r = sgn * (price - trade["entry_price"]) / abs(trade["entry_price"] - trade["initial_stop_loss"])
+        return upnl_r < 0.3
+
+    # --------------------------------------------------------- herstart
+    def reconcile(self, now_ms: int) -> list[str]:
+        """Na een herstart: vergelijkt de database met wat er echt bij de exchange openstaat."""
+        trade = self.storage.open_trade()
+        res = self.broker.reconcile(trade, now_ms)
+        notes = list(res.get("notes", []))
+        if res.get("order_ids") and trade:
+            self.storage.update_trade(trade["id"], order_ids=res["order_ids"])
+        if res.get("adopt"):
+            a = res["adopt"]
+            t = {"mode": self.mode, "side": a["side"], "status": "open", "order_type": "onbekend",
+                 "created_time": now_ms, "entry_time": now_ms, "entry_price": a["entry_price"],
+                 "amount": a["amount"], "remaining_amount": a["amount"], "stop_loss": a["stop_loss"],
+                 "initial_stop_loss": a["stop_loss"], "take_profit": a["take_profit"], "breakeven_at_r": None,
+                 "breakeven_done": 0, "partial_done": 0, "partial_pnl": 0.0, "best_price": a["entry_price"],
+                 "risk_amount": abs(a["entry_price"] - a["stop_loss"]) * a["amount"], "fees": 0.0,
+                 "funding": 0.0, "entry_mode": "geadopteerd", "order_ids": a["order_ids"]}
+            t["id"] = self.storage.add_trade(t)
+            notes.append(f"onbekende positie geadopteerd als trade #{t['id']} met noodstop {a['stop_loss']:.2f}")
+        for n in notes:
+            log.warning("Reconciliatie: %s", n)
+        return notes
 
     def _finalize(self, trade: dict, ex: dict) -> dict:
         sgn = 1 if trade["side"] == "long" else -1
         remaining = trade.get("remaining_amount") or trade["amount"]
         gross = sgn * (ex["price"] - trade["entry_price"]) * remaining + (trade.get("partial_pnl") or 0)
         fees = (trade["fees"] or 0) + ex["fee"]
-        pnl = gross - fees
+        funding = ex["funding"] if ex.get("funding") is not None else (trade.get("funding") or 0)
+        pnl = gross - fees - funding
         pnl_r = pnl / trade["risk_amount"] if trade["risk_amount"] else 0.0
         self.broker.apply_pnl(pnl)
         values = dict(status="closed", exit_time=ex["time"], exit_price=ex["price"], exit_reason=ex["reason"],
-                      pnl=round(pnl, 4), pnl_r=round(pnl_r, 3), fees=round(fees, 4),
+                      pnl=round(pnl, 4), pnl_r=round(pnl_r, 3), fees=round(fees, 4), funding=round(funding, 4),
                       review_due=ex["time"] + self.review_delay_ms)
         self.storage.update_trade(trade["id"], **values)
         trade.update(values)

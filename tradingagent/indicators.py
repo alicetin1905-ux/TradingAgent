@@ -59,6 +59,10 @@ def add_indicators(df: pd.DataFrame) -> pd.DataFrame:
     mid = c.rolling(20).mean()
     std = c.rolling(20).std()
     d["bb_pctb"] = (c - (mid - 2 * std)) / (4 * std).replace(0, np.nan)
+    d["bb_mid"] = mid
+    d["bb_width"] = 4 * std / mid.replace(0, np.nan) * 100          # bandbreedte in %
+    # hoe hoog is de huidige volatiliteit t.o.v. de laatste 200 candles (0..1)
+    d["atr_rank"] = d["atr_pct"].rolling(200, min_periods=50).rank(pct=True)
     d["vol_ratio"] = d["volume"] / d["volume"].rolling(20).mean().replace(0, np.nan)
     # Recente swing high/low (laatste 20 candles) voor stop-plaatsing
     d["swing_high"] = d["high"].rolling(20).max()

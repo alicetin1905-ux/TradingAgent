@@ -28,13 +28,20 @@ def build(cfg: Config, market: MarketData | None = None, storage: Storage | None
     delay = cfg.schedule.review_delay_minutes * 60_000
     chart = ChartAgent(params)
     execution = ExecutionAgent(cfg.risk, broker, storage, cfg.exchange.mode, delay)
+    from .agents.counterfactual import Counterfactual
+
     review = ReviewAgent(params, cfg.params_path, market, storage, lookahead_ms=delay,
                          min_occurrences=cfg.review.min_occurrences, window=cfg.review.window,
-                         learning=cfg.review.learning, llm=make_llm(cfg.llm) if use_llm else None)
+                         learning=cfg.review.learning, llm=make_llm(cfg.llm) if use_llm else None,
+                         counterfactual=Counterfactual(chart, market, cfg.risk), review_cfg=cfg.review)
     orch = Orchestrator(cfg, market, storage, chart, execution, review)
     if live_news and cfg.news.enabled:
         from .news import NewsService
 
         orch.news = NewsService(cfg.news, storage, cfg.llm if use_llm else None)
         review.news = orch.news
+    if live_news and cfg.macro.enabled:
+        from .macro import MacroCalendar
+
+        orch.macro = MacroCalendar(cfg.macro)
     return orch

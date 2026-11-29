@@ -66,7 +66,7 @@ def build_state(cfg: Config, db_path: Path) -> dict:
                               "LEFT JOIN trades t ON t.id = r.trade_id ORDER BY r.id DESC LIMIT 12"):
             d = dict(r)
             d["diagnoses"] = [{"code": x["code"], "uitleg": x["uitleg"], "count": x.get("count"),
-                               "needed": x.get("needed"), "status": x.get("status")}
+                               "needed": x.get("needed"), "status": x.get("status"), "test": x.get("test")}
                               for x in json.loads(d["diagnoses"] or "[]")]
             d["adjustments"] = [a for a in json.loads(d["adjustments"] or "[]")
                                 if a.get("reason") not in ("decay_naar_standaard", "tf_accuracy")]
@@ -111,6 +111,7 @@ def build_state(cfg: Config, db_path: Path) -> dict:
             "chart": _kv(conn, "chart_state"),
             "execution": _kv(conn, "execution_state"),
             "quota": _kv(conn, "quota_state"),
+            "segments": _kv(conn, "segments", {}),
             "review": {"stats": stats, "reviews": reviews, "changes": changes},
             "trades": closed[-40:][::-1],
             "signals": signals,

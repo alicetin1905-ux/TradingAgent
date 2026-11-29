@@ -116,6 +116,21 @@ Elke exchange die ccxt ondersteunt en BTC perpetuals heeft, werkt (`okx`, `binan
   - na **$150 verlies op één dag** (`max_daily_loss_usd`) stopt hij voor die dag. Een nieuwe trade riskeert nooit meer dan wat er die dag nog over is tot die $150;
   - bij 15% drawdown gaat de kill switch aan.
 
+## Chart Agent: regime, terugval, niveaus en macro
+
+- **Marktregime.** Uit ADX(1h/4h) en de volatiliteit t.o.v. de laatste 200 uur bepaalt de agent elke minuut het regime:
+  - **trend** (ADX ≥ 22): met de trend mee;
+  - **zijwaarts** (ADX < 18): terug naar het midden. Short aan de bovenkant van de Bollinger-band (%B ≥ 0,9 en RSI > 60), long aan de onderkant. Het doel is de middenband, de stop ligt net voorbij de swing;
+  - **chaos** (volatiliteit in de hoogste 5%): geen trade;
+  - **neutraal:** zoals trend, met alle gewone filters.
+- **Instappen op een terugval** (trend). In plaats van op de huidige prijs zet de agent een limit-order bij de EMA20 op 15m. Ligt de prijs al verder weg, dan wacht hij op een terugval van 0,3 ATR. Zo'n order mag 30 minuten wachten (`pullback_timeout_minutes`). Bij een last-call-trade stapt hij direct in.
+- **Prijsniveaus.** Gebruikt worden de high en low van gisteren, de weekopening en ronde getallen (per $1.000).
+  - Ligt de high/low van gisteren of de weekopening binnen 0,5R vóór de entry, dan geen trade (weerstand vlak voor je neus).
+  - Ligt zo'n niveau verder weg maar vóór het doel, dan komt het doel net vóór dat niveau.
+  - Ligt een niveau (ook een rond getal) vlak voorbij de stop, dan schuift de stop er net voorbij.
+  - Ronde getallen blokkeren geen trades: om de $1.000 ligt er bijna altijd een binnen 1R.
+- **Macro-blackout.** De gratis Forex Factory-weekkalender levert de belangrijke USD-events: FOMC, CPI, banencijfers. Van 60 minuten vóór tot 60 minuten na zo'n event opent de bot geen nieuwe trades. Dat geldt alleen live; voor backtests is geen historische kalender beschikbaar.
+
 ## Orders en exits
 
 - **Entry met een limit-order (post-only, maker-fee 0,02%)** in plaats van een market-order (taker-fee 0,05%).
@@ -130,6 +145,16 @@ Elke exchange die ccxt ondersteunt en BTC perpetuals heeft, werkt (`okx`, `binan
   - 24 uur zolang de eerste winstname niet gehaald is;
   - daarna maximaal 72 uur voor het restant.
 - **Stop-loss blijft een market-order**, zodat hij altijd uitgevoerd wordt.
+- **Herprijzen.** Wordt een directe limit-order niet gevuld en ligt de prijs nog binnen 0,5R, dan plaatst de bot hem één keer opnieuw op de actuele prijs, met dezelfde afstand tot stop en doel. Terugval-orders verlopen gewoon.
+- **Funding-kosten** (elke 8 uur, OKX: 00:00, 08:00, 16:00 UTC) tellen mee in het resultaat. Paper en backtest gebruiken de echte funding rate; live haalt de bot de echte betalingen op.
+  - Is de funding duur tegen je richting (> 0,03%), dan opent de bot in het kwartier ervoor geen trade.
+  - Een positie die nog niet in de plus staat (< 0,3R), sluit hij vlak voor zo'n betaling.
+- **Signaalkwaliteit.** Een sterk signaal krijgt het volle risico, een randgeval 60%.
+- **Weeklimiet:** $300 verlies per week (maandag 00:00 UTC), naast de daglimiet van $150. Een nieuwe trade riskeert nooit meer dan wat er die dag of week nog over is.
+- **Veilige herstart (live).** Bij het starten vergelijkt de Execution Agent de database met de exchange.
+  - Ontbreekt de stop-loss van een open positie, dan plaatst hij die opnieuw.
+  - Staat er een onbekende positie open, dan neemt hij die over met een noodstop op 3%.
+  - Een positie die tijdens de stilstand gesloten is, rekent hij af met de echte fills.
 
 ## Futures-sentiment
 
@@ -188,6 +213,10 @@ Na een verlies (≤ −0,3R) zoekt de Review Agent naar deze patronen. Hij **lee
 | `nieuws_tijdens_trade` | tijdens de trade kwam nieuws tegen de richting uit | alleen genoteerd |
 
 Bij winst of break-even past hij ook dingen aan: `tp_te_dichtbij`, `breakeven_te_vroeg`, en de drempel zakt weer terug.
+**Elke aanpassing wordt eerst doorgerekend.** Voordat een parameter verandert, laat de Review Agent de Chart Agent de laatste 20 trades opnieuw beslissen met de nieuwe waarde. Die beslissingen speelt hij af op de echte 1m-candles, met dezelfde ordersimulatie (limit-fill, eerste winstname, trailing stop, fees). Alleen als de nieuwe waarde minstens 0,25R beter had gewerkt, wordt hij doorgevoerd. Anders staat er "verworpen na test" bij de review.
+
+**Resultaten per segment.** De Review Agent houdt bij hoe trades het doen per richting, sessie (Azië, Europa, VS), regime, modus en verplicht/niet-verplicht. Een combinatie met minstens 15 trades en gemiddeld −0,25R of slechter (bijvoorbeeld "short in de Aziatische sessie") wordt 14 dagen geblokkeerd. Een hele richting, sessie of regime blokkeert hij nooit; dat is te grof en kan in een trendmaand precies de goede kant uitzetten. De segmenten staan in het dashboard.
+
 Daarnaast past hij na **elke** trade de **timeframe-gewichten** en het **futures-gewicht** in kleine stapjes aan. Timeframes die de echte beweging goed voorspelden krijgen meer gewicht, timeframes die ernaast zaten minder.
 
 Veiligheidsregels voor het bijsturen:
@@ -202,22 +231,26 @@ Zet `llm.enabled: true` en `ANTHROPIC_API_KEY`. Bij elk verlies krijgt Claude (`
 
 ## Backtest
 
-30 dagen OKX-data (29 okt – 28 nov 2026, BTC overwegend dalend). Beslismoment elke 5 minuten, $2.000 start, adaptief risico vanaf 50 USDT per trade:
+30 dagen OKX-data (29 okt – 28 nov 2026, BTC overwegend dalend). Beslismoment elke 5 minuten, $2.000 start, risico vanaf 50 USDT per trade:
 
-| Versie | Trades | Winrate | Profit factor | Resultaat | Fees | Max DD |
-|---|---|---|---|---|---|---|
-| Oud: market-orders, vaste TP (met leren) | 62 | 34% | 1,11 | +$71,59 | $173 | 12,2% |
-| Oud (zonder leren) | 70 | 36% | 1,18 | +$153,36 | — | 14,1% |
-| **Nu: limit-orders, eerste winstname + trailing, futures-data, batch-leren** | 59 | 63% | 1,60 | **+$429,21** | $156 | 12,7% |
-| Nu (zonder leren) | 68 | 62% | 1,45 | +$406,35 | $193 | 9,5% |
+| Versie | Trades | Winrate | Profit factor | Resultaat | Max DD |
+|---|---|---|---|---|---|
+| v1: market-orders, vaste TP | 62 | 34% | 1,11 | +$72 | 12,2% |
+| v2: limit-orders, eerste winstname + trailing, futures-data | 59 | 63% | 1,60 | +$429 | 12,7% |
+| **v3: + regime, terugval-entries, niveaus, funding-kosten, kwaliteit-sizing, weeklimiet, getest leren** | 60 | 60% | 1,31 | **+$226** | **5,8%** |
+| v3 zonder leren | 61 | 61% | 1,28 | +$223 | 6,1% |
 
-Wat elk onderdeel deed (nieuwe versie, met leren):
-- **zonder limit-orders** (market): −$15;
-- **zonder eerste winstname/trailing**: −$89.
+- **Wat v3 anders maakt:** minder rendement dan v2, maar de grootste daling is gehalveerd.
+  - Zwakke signalen krijgen minder risico.
+  - Funding-kosten tellen nu mee (−$3,62).
+  - Regime en terugval-entries samen leverden +$180 op: zonder die twee haalt v3 maar +$44.
+- **Wat er tijdens het testen werd bijgesteld:**
+  - Ronde getallen blokkeren geen trades meer, omdat ze vrijwel elke trade tegenhielden.
+  - Het blokkeren van segmenten is beperkt tot specifieke combinaties. Eerst blokkeerde de Review Agent in deze dalende maand "alle shorts".
+- **Het leren** maakt met de doorreken-test geen schade meer: +$226 met tegenover +$223 zonder. Voorheen kostte het soms veel rendement.
+- **Niet in de backtest:** nieuws en de macro-kalender, want daarvan zijn geen historische gegevens.
 
-Die twee onderdelen leveren dus het meeste op. Het effect van de futures-data en van het leren wisselde sterk per variant (van +$130 tot +$586). Op 30 dagen is dat niet van toeval te onderscheiden. Nieuws telt in backtests niet mee, omdat er geen historische koppen zijn.
-
-**Let op:** 30 dagen is statistisch veel te weinig. Draai zelf langere backtests (`--days 90` of meer) en laat de bot minstens een paar weken in paper-modus draaien voordat je echt geld inzet.
+**Let op:** 30 dagen is statistisch veel te weinig. Kleine wijzigingen verschoven het resultaat in deze tests al met honderden dollars. Laat de bot minstens een paar weken in paper-modus draaien voordat je echt geld inzet.
 
 ## Tests
 
