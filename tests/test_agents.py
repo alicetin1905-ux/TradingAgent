@@ -837,3 +837,65 @@ def test_dashboard_serves_tradingview_chart(tmp_path):
         assert js.headers["Content-Type"] == "application/javascript" and b"Lightweight Charts" in js.read(400)
     finally:
         httpd.shutdown()
+
+
+def test_annotator_does_not_repeat_shifting_liquidity_cluster():
+    from types import SimpleNamespace
+    from tradingagent.annotations import Annotator
+    from tradingagent.storage import Storage
+    a = Annotator(Storage(":memory:"))
+    H = 3_600_000
+
+    def sig(cl_price, strength=0.3):
+        return SimpleNamespace(confluence=0.0, agreement=0.5, snapshot={
+            "timeframes": {"1h": {"rsi": 50}}, "regime": {"name": "trend"},
+            "liquidity": {"clusters": [{"price": cl_price, "side": "short", "strength": strength,
+                                        "dist_pct": (cl_price / 60_000 - 1) * 100}]}})
+    assert len(a.observe(0, 60_000, sig(60_500))) == 1
+    assert a.observe(3 * H, 60_000, sig(60_506)) == []          # zelfde cluster, iets verschoven
+    assert a.observe(3 * H + 60_000, 60_000, sig(60_200)) == []  # binnen 0,5%: ook hetzelfde
+    assert len(a.observe(3 * H + 120_000, 60_000, sig(59_500))) == 1   # echt een ander cluster
+    assert a.observe(3 * H + 180_000, 60_000, sig(60_580 * 0.98)) == []  # cooldown 2 uur
+
+
+def test_daily_backup_copies_db_and_prunes(tmp_path):
+    import sqlite3
+    from tradingagent.backup import BackupService, make_backup
+    from tradingagent.storage import Storage
+    cfg = Config(data_dir=str(tmp_path / "data"))
+    cfg.backup.dir = str(tmp_path / "bk")
+    cfg.backup.keep = 3
+    st = Storage(str(cfg.db_path))
+    st.set_kv("heartbeat", 42)
+    cfg.params_path.write_text("{}")
+    day = 86_400_000
+    for i in range(5):
+        make_backup(cfg, 1_800_000_000_000 + i * day)
+    dbs = sorted((tmp_path / "bk").glob("trading-*.db"))
+    assert len(dbs) == 3 and len(list((tmp_path / "bk").glob("strategy_params-*.json"))) == 3
+    v = sqlite3.connect(dbs[-1]).execute("SELECT v FROM kv WHERE k='heartbeat'").fetchone()[0]
+    assert v == "42"
+    svc = BackupService(cfg)
+    t = 1_900_000_000_000
+    assert svc.maybe_run(t)
+    svc._thread.join(10)
+    assert not svc.maybe_run(t + 3_600_000)      # zelfde dag: niet opnieuw
+    assert svc.last_path and svc.last_path.exists()
+
+
+def test_weekly_report_days_and_change_effect():
+    from datetime import datetime, timezone as tzm
+    from tradingagent.report import weekly_report
+    mon = int(datetime(2026, 11, 23, tzinfo=tzm.utc).timestamp() * 1000)   # maandag
+    D = 86_400_000
+    mk = lambda i, t, pnl, r: {"id": i, "side": "long", "exit_time": t, "pnl": pnl, "pnl_r": r, "fees": 1.0, "exit_reason": "tp"}
+    trades = [mk(1, mon - 3 * D, -50, -1.0), mk(2, mon - 2 * D, -50, -1.0), mk(3, mon - D, -40, -0.8),
+              mk(4, mon + 1000, 60, 1.2), mk(5, mon + D, 50, 1.0), mk(6, mon + 2 * D, 40, 0.8)]
+    changes = [{"ts": mon, "trade_id": 3, "param": "entry_threshold", "old": 0.35, "new": 0.4, "reason": "lage_overtuiging"},
+               {"ts": mon, "trade_id": 3, "param": "x", "old": 1, "new": 1, "reason": "decay_naar_standaard"}]
+    this, prev = weekly_report(trades, changes, tzm.utc, mon + 3 * D)
+    assert this["trades"] == 3 and this["pnl"] == 150 and this["winrate"] == 1.0
+    assert [d["n"] for d in this["days"][:3]] == [1, 1, 1] and this["days"][5]["future"]
+    assert this["best"]["id"] == 4 and this["worst"]["id"] == 6
+    assert len(this["changes"]) == 1 and this["changes"][0]["effect"]["verdict"] == "beter"
+    assert prev["trades"] == 3 and prev["pnl"] == -140 and prev["days"][6]["n"] == 1

@@ -210,6 +210,24 @@ header{position:relative;z-index:2;display:flex;align-items:center;gap:20px;flex
 .note .k{text-transform:uppercase;letter-spacing:.1em;font-size:9.5px}
 @media (max-width:860px){ .note{grid-template-columns:22px 1fr;gap:4px 8px} .note .k{display:none} .note .x{grid-column:1 / span 2} }
 
+/* ---------- weekrapport ---------- */
+.wk-head{font-family:var(--mono);font-size:11px;color:var(--muted);margin-bottom:10px}
+.wk-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px}
+.wk-days{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:10px;height:132px;align-items:end;margin-top:14px;
+  padding:10px 12px 8px;border-radius:10px;background:rgba(255,255,255,.02)}
+.wk-day{display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%;gap:4px;font-family:var(--mono);font-size:10px;color:var(--muted)}
+.wk-day .b{width:62%;max-width:46px;border-radius:5px 5px 2px 2px;min-height:2px;background:rgba(255,255,255,.08)}
+.wk-day.fut{opacity:.35}
+.wk-day .p{font-size:10.5px;font-weight:600}
+.wk-bw{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:12px}
+.wk-card{border-radius:10px;padding:9px 11px;background:rgba(255,255,255,.03);border:1px solid rgba(255,255,255,.06);font-family:var(--mono);font-size:11.5px}
+.wk-card .k{font-size:9px;letter-spacing:.16em;color:var(--muted);text-transform:uppercase;margin-bottom:4px}
+.wk-ch{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:3px 12px;padding:8px 10px;border-radius:9px;background:rgba(255,255,255,.025);
+  font-family:var(--mono);font-size:11px;margin-top:6px}
+.wk-ch .r{grid-column:1 / span 2;color:var(--dim);font-size:10px}
+.verdict{font-size:9.5px;letter-spacing:.1em;text-transform:uppercase;padding:2px 7px;border-radius:5px;border:1px solid currentColor}
+@media (max-width:860px){ .wk-grid{grid-template-columns:repeat(3,minmax(0,1fr))} .wk-bw{grid-template-columns:1fr} }
+
 /* ---------- live chart onderaan ---------- */
 #tvsec{position:relative;z-index:1;max-width:1400px;margin:0 auto 48px;padding:0 28px}
 .tvhead{display:flex;justify-content:space-between;align-items:center;gap:12px;margin:0 4px 10px;font-family:var(--mono);font-size:10px;
@@ -435,6 +453,11 @@ body.focus .list{max-height:none!important}
         <div class="sec"><span>Nieuws</span><b id="r-news-n"></b></div>
         <div class="list" id="r-news" style="max-height:230px"></div>
       </div>
+    </div>
+    <div class="xtra" id="r-week-wrap">
+      <div class="sec" style="margin-top:22px"><span>Weekrapport</span>
+        <span class="tabs" id="r-week-tabs"><button data-w="1">Vorige week</button><button data-w="0">Deze week</button></span></div>
+      <div id="r-week"></div>
     </div>
   </section>
 </main>
@@ -842,6 +865,43 @@ function renderPriceCharts(c){
        RSI-extremen, liquidatieclusters, macro-events en signalen. Alleen de laatste 5 blijven staan.</div>`;
 }
 
+/* ---------- weekrapport ---------- */
+let WEEK_IDX = null;
+document.querySelectorAll("#r-week-tabs button").forEach(b => b.addEventListener("click", ev => {
+  ev.stopPropagation(); WEEK_IDX = +b.dataset.w; if (lastState) renderWeekly(lastState.review || {});
+}));
+function renderWeekly(r){
+  const W = r.weekly || [], box = $("r-week");
+  if (!W.length){ box.innerHTML = `<div class="empty">Nog geen gegevens</div>`; return; }
+  if (WEEK_IDX == null) WEEK_IDX = new Date().getDay() === 1 && W[1]?.trades ? 1 : 0;   // maandag: vorige week
+  document.querySelectorAll("#r-week-tabs button").forEach(b => b.classList.toggle("on", +b.dataset.w === WEEK_IDX));
+  const w = W[WEEK_IDX], col = v => v > 0 ? "var(--long)" : v < 0 ? "var(--short)" : "var(--muted)";
+  const maxAbs = Math.max(1, ...w.days.map(d => Math.abs(d.pnl)));
+  const card = (k, t) => !t ? `<div class="wk-card"><div class="k">${k}</div><span class="muted">—</span></div>`
+    : `<div class="wk-card"><div class="k">${k}</div>#${t.id} · ${t.side.toUpperCase()} · ${esc(t.exit_reason)} ·
+       <b style="color:${col(t.pnl)}">${sgnUsd(t.pnl)} (${signed(t.pnl_r, 2)}R)</b><div class="muted" style="font-size:10px;margin-top:3px">${esc(dt(t.exit_time))}</div></div>`;
+  const VC = {beter: "var(--long)", slechter: "var(--short)", gelijk: "var(--chart)"};
+  box.innerHTML = `<div class="wk-head">${esc(dt(w.start).split(" ")[0].replace(",", ""))} t/m ${esc(dt(w.end - 1).split(" ")[0].replace(",", ""))}${WEEK_IDX === 0 ? " · lopend" : ""}</div>
+    <div class="wk-grid">
+      <div class="mini"><div class="k">PnL</div><div class="v" style="color:${col(w.pnl)}">${sgnUsd(w.pnl)}</div></div>
+      <div class="mini"><div class="k">Trades</div><div class="v">${w.trades}</div></div>
+      <div class="mini"><div class="k">Winrate</div><div class="v">${w.winrate == null ? "—" : pct(w.winrate, 0)}</div></div>
+      <div class="mini"><div class="k">Gem. R</div><div class="v" style="color:${col(w.avg_r)}">${w.avg_r == null ? "—" : signed(w.avg_r, 2)}</div></div>
+      <div class="mini"><div class="k">Fees</div><div class="v">${usd(w.fees)}</div></div>
+    </div>
+    <div class="wk-days">${w.days.map(d => `<div class="wk-day ${d.future ? "fut" : ""}" title="${esc(d.date)}: ${d.n} trade(s)">
+        <span class="p" style="color:${col(d.pnl)}">${d.n ? (Math.abs(d.pnl) >= 10 ? sgnUsd(d.pnl).replace(/\.\d\d$/, "") : sgnUsd(d.pnl)) : ""}</span>
+        <span class="b" style="height:${d.n ? Math.max(4, Math.abs(d.pnl) / maxAbs * 78) : 2}px;background:${d.n ? col(d.pnl) : "rgba(255,255,255,.08)"};opacity:${d.n ? .85 : 1}"></span>
+        <span>${d.day} ${d.n ? "· " + d.n : ""}</span></div>`).join("")}</div>
+    <div class="wk-bw">${card("Beste trade", w.best)}${card("Slechtste trade", w.worst)}</div>
+    <div class="sec" style="margin-top:14px"><span>Bijsturing deze periode · hielp het?</span><b>gem. R 10 trades vóór → erna</b></div>
+    ${w.changes.length ? w.changes.map(c => { const e = c.effect, vc = VC[e.verdict] || "var(--muted)";
+      return `<div class="wk-ch"><span>${esc(c.param)} <span class="arrow">${num(c.old, 3)} → ${num(c.new, 3)}</span></span>
+        <span class="verdict" style="color:${vc}">${esc(e.verdict)}</span>
+        <span class="r">${esc(lbl(c.reason))} · ${esc(dt(c.ts))} · R ${e.before == null ? "—" : signed(e.before, 2)} → ${e.after == null ? "—" : signed(e.after, 2)} (${e.n_after} trades erna)</span></div>`; }).join("")
+      : `<div class="empty">Geen bijsturing in deze periode</div>`}`;
+}
+
 /* ---------- loop ---------- */
 async function loadState(){
   if (!PAGES) return (await fetch("api/state", {cache:"no-store"})).json();
@@ -864,6 +924,7 @@ async function tick(){
     banner.style.display = "none";
     lastState = s; renderHeader(s); renderChart(s.chart); renderExec(s.execution, s); renderReview(s);
     if (s.chart) renderPriceCharts(s.chart);
+    renderWeekly(s.review || {});
     window.__dashState = s;   // de ingebedde chart leest de botstatus hier (geen extra GitHub-verzoeken)
     drawLinks(); renderLinks(s); prev = s;
   } catch(err){ const b = $("banner"); b.style.display = "block"; b.textContent = "⚠ Geen verbinding met " + (PAGES ? "GitHub" : "de dashboard-server") + " (" + err.message + ")";

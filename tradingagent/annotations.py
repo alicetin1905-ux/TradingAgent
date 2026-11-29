@@ -110,15 +110,24 @@ class Annotator:
                      direction="short" if rz == "hoog" else "long", key=f"rsi:{rz}", cooldown_ms=3 * HOUR)
             st["rsi_zone"] = rz
 
-        # 5. groot liquidatiecluster dichtbij
-        for c in (snap.get("liquidity") or {}).get("clusters") or []:
-            if c.get("strength", 0) >= 0.2 and abs(c.get("dist_pct", 99)) <= 1.0:
-                above = c["price"] > price
-                note(c["price"], "liquiditeit",
-                     f"Groot {c['side']}-liquidatiecluster {_usd(c['price'])} ({c['dist_pct']:+.1f}%, "
-                     f"{c['strength']:.0%}): magneet {'boven' if above else 'onder'} de prijs",
-                     direction="long" if above else "short", key=f"liq:{round(c['price'], -2):.0f}",
-                     cooldown_ms=6 * HOUR)
+        # 5. groot liquidatiecluster dichtbij: het sterkste, en alleen als het echt nieuw is.
+        #    Clusters schuiven een paar dollar op tussen metingen; binnen 0,5% van een eerder
+        #    genoemd cluster (laatste 6 uur) telt als hetzelfde. Max 1 cluster-aantekening per 2 uur.
+        near = [c for c in (snap.get("liquidity") or {}).get("clusters") or []
+                if c.get("strength", 0) >= 0.2 and abs(c.get("dist_pct", 99)) <= 1.0]
+        noted = [x for x in st.get("liq_noted", []) if now_ms - x[1] < 6 * HOUR]
+        fresh = [c for c in near if all(abs(c["price"] / x[0] - 1) > 0.005 for x in noted)]
+        if fresh:
+            c = max(fresh, key=lambda x: x["strength"])
+            above = c["price"] > price
+            n = self.add(now_ms, c["price"], "liquiditeit",
+                         f"Groot {c['side']}-liquidatiecluster {_usd(c['price'])} ({c['dist_pct']:+.1f}%, "
+                         f"{c['strength']:.0%}): magneet {'boven' if above else 'onder'} de prijs",
+                         direction="long" if above else "short", key="liquiditeit", cooldown_ms=2 * HOUR, state=st)
+            if n:
+                new.append(n)
+                noted.append([c["price"], now_ms])
+        st["liq_noted"] = noted
 
         # 6. macro-event
         bo = snap.get("blackout")
