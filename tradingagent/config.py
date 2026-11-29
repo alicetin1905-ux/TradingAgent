@@ -36,7 +36,7 @@ class ExchangeConfig:
 class ScheduleConfig:
     loop_seconds: int = 60
     min_trades_per_day: int = 1
-    max_trades_per_day: int = 3
+    max_trades_per_day: int = 5
     cooldown_minutes: int = 60          # minimale tijd tussen twee entries
     # Vanaf dit uur (UTC) zonder trade vandaag zakt de drempel naar de fallback-drempel
     force_after_hour_utc: int = 18
