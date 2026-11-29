@@ -80,7 +80,7 @@ Elke exchange die ccxt ondersteunt en BTC perpetuals heeft, werkt (`okx`, `binan
 - Hij groeit mee: maakt hij winst, dan worden zijn posities groter; verliest hij, dan kleiner.
 - Harde grenzen die hij niet zelf kan veranderen:
   - max 5× leverage (max ≈ $10.000 positie bij $2.000);
-  - na 3% dagverlies stopt hij voor die dag;
+  - na **$150 verlies op één dag** (`max_daily_loss_usd`) stopt hij voor die dag. Een nieuwe trade riskeert nooit meer dan wat er die dag nog over is tot die $150;
   - bij 15% drawdown gaat de kill switch aan.
 
 ## Het dagquotum (minimaal 1, maximaal 3 trades)

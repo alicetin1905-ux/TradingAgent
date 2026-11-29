@@ -98,17 +98,22 @@ def test_daily_loss_limit_and_kill_switch(tmp_path):
     st.set_kv("peak_equity", 2_000.0)
     loss = {"side": "long", "status": "closed", "entry_time": T0 - 1000, "exit_time": T0 - 500,
             "entry_price": 1, "amount": 1}
-    st.add_trade({**loss, "pnl": -100.0})            # -5% vandaag, drawdown 5%
+    st.add_trade({**loss, "pnl": -120.0})            # nog $30 over tot de limiet van $150
+    ok, reason, amount = ex.evaluate(mk_signal(), T0)
+    assert ok and "dagbudget 30.00" in reason
+    fee = 50_000 * 2 * cfg.risk.taker_fee_pct / 100
+    assert amount * (500 + fee) <= 30.0 + 1e-6       # risico beperkt tot het restbudget
+    st.add_trade({**loss, "pnl": -30.0})             # -$150 vandaag
     ok, reason, _ = ex.evaluate(mk_signal(), T0)
     assert not ok and "dagverlies" in reason
-    st.add_trade({**loss, "pnl": -300.0})            # equity 1600 -> drawdown 20%
+    st.add_trade({**loss, "pnl": -250.0})            # equity 1600 -> drawdown 20%
     ok, reason, _ = ex.evaluate(mk_signal(), T0)
     assert not ok and "drawdown" in reason and st.get_kv("halted")
 
 
 def test_adaptive_risk_after_losing_streak(tmp_path):
     market = FakeMarket([(T0 - 60_000, 50_000, 50_000, 50_000, 50_000, 1)])
-    ex, st, cfg = mk_exec(market, tmp_path, max_daily_loss_pct=50)
+    ex, st, cfg = mk_exec(market, tmp_path, max_daily_loss_usd=1000)
     assert ex.risk_pct(2_000, 2_000)[0] == pytest.approx(2.5)        # $50 van $2000
     for i in range(3):
         st.add_trade({"side": "long", "status": "closed", "entry_time": T0 - 10_000_000 + i,
