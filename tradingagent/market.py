@@ -55,6 +55,66 @@ def closed_only(df: pd.DataFrame, tf: str, now_ms: int) -> pd.DataFrame:
     return df[df["ts"] + TF_MS[tf] <= now_ms]
 
 
+# ------------------------------------------------------------ futures-data
+def series_frame(rows: list[tuple[int, float]]) -> pd.DataFrame:
+    df = pd.DataFrame(rows, columns=["ts", "value"]).dropna().drop_duplicates("ts").sort_values("ts")
+    df["ts"] = df["ts"].astype("int64")
+    return df.reset_index(drop=True)
+
+
+def futures_snapshot(fut: dict[str, pd.DataFrame], now_ms: int, current_funding: float | None = None) -> dict:
+    """Funding, verandering open interest (4u) en long/short-verhouding (z-score) op tijdstip now.
+    Uurdata telt pas mee als het uur voorbij is (geen blik in de toekomst)."""
+    out: dict = {}
+    f = fut.get("funding")
+    if current_funding is not None:
+        out["funding_rate"] = float(current_funding)
+    elif f is not None and not f.empty:
+        f = f[f["ts"] <= now_ms]
+        if not f.empty:
+            out["funding_rate"] = float(f["value"].iloc[-1])
+    oi = fut.get("oi")
+    if oi is not None and not oi.empty:
+        oi = oi[oi["ts"] + 3_600_000 <= now_ms]
+        if len(oi) >= 5 and oi["value"].iloc[-5] > 0:
+            out["oi_change_pct"] = round(float(oi["value"].iloc[-1] / oi["value"].iloc[-5] - 1) * 100, 3)
+    ls = fut.get("ls")
+    if ls is not None and not ls.empty:
+        ls = ls[ls["ts"] + 3_600_000 <= now_ms].tail(100)
+        if len(ls) >= 24:
+            last, std = float(ls["value"].iloc[-1]), float(ls["value"].std())
+            out["ls_ratio"] = round(last, 3)
+            out["ls_z"] = round((last - float(ls["value"].mean())) / std, 3) if std > 0 else 0.0
+    return out
+
+
+def fetch_futures_history(ex: ccxt.Exchange, symbol: str, since_ms: int, until_ms: int) -> dict[str, pd.DataFrame]:
+    """Historische funding (8u), open interest en long/short-verhouding (1u). Wat de exchange
+    niet ondersteunt blijft leeg; de Chart Agent rekent dan zonder dat onderdeel."""
+    def paginate(fetch, key):
+        rows, cursor = [], since_ms
+        for _ in range(400):
+            try:
+                batch = fetch(cursor)
+            except Exception as e:
+                log.warning("futures-data %s niet beschikbaar: %s", key, e)
+                break
+            if not batch:
+                break
+            rows += [(int(b["timestamp"]), b.get(key)) for b in batch if b.get(key) is not None]
+            nxt = int(batch[-1]["timestamp"]) + 1
+            if nxt <= cursor or nxt >= until_ms:
+                break
+            cursor = nxt
+        return series_frame([r for r in rows if r[0] < until_ms])
+
+    return {
+        "funding": paginate(lambda c: ex.fetch_funding_rate_history(symbol, since=c, limit=100), "fundingRate"),
+        "oi": paginate(lambda c: ex.fetch_open_interest_history(symbol, "1h", since=c, limit=100), "openInterestAmount"),
+        "ls": paginate(lambda c: ex.fetch_long_short_ratio_history(symbol, "1h", since=c, limit=100), "longShortRatio"),
+    }
+
+
 class MarketData:
     """Interface."""
 
@@ -67,6 +127,9 @@ class MarketData:
     def last_price(self, now_ms: int) -> float:
         raise NotImplementedError
 
+    def futures(self, now_ms: int) -> dict | None:
+        return None
+
     def now_ms(self) -> int:
         return int(time.time() * 1000)
 
@@ -77,6 +140,7 @@ class LiveMarketData(MarketData):
         self.symbol = symbol
         self.limit = limit
         self._cache: dict[str, pd.DataFrame] = {}
+        self._fut_cache: tuple[int, dict] | None = None
 
     def _fetch(self, tf: str, since: int | None = None, limit: int | None = None) -> pd.DataFrame:
         for attempt in range(4):
@@ -120,13 +184,43 @@ class LiveMarketData(MarketData):
         t = self.ex.fetch_ticker(self.symbol)
         return float(t["last"])
 
+    def futures(self, now_ms: int) -> dict | None:
+        """Live futures-data, 5 minuten gecachet. Bij een fout: laatste bekende waarde of None."""
+        if self._fut_cache and now_ms - self._fut_cache[0] < 300_000:
+            return self._fut_cache[1]
+        fut: dict[str, pd.DataFrame] = {}
+        funding = None
+        try:
+            funding = self.ex.fetch_funding_rate(self.symbol).get("fundingRate")
+        except Exception as e:
+            log.debug("funding: %s", e)
+        try:
+            fut["oi"] = series_frame([(int(r["timestamp"]), r.get("openInterestAmount")) for r in
+                                      self.ex.fetch_open_interest_history(self.symbol, "1h", limit=10)])
+        except Exception as e:
+            log.debug("open interest: %s", e)
+        try:
+            fut["ls"] = series_frame([(int(r["timestamp"]), r.get("longShortRatio")) for r in
+                                      self.ex.fetch_long_short_ratio_history(self.symbol, "1h", limit=100)])
+        except Exception as e:
+            log.debug("long/short: %s", e)
+        snap = futures_snapshot(fut, now_ms, current_funding=funding) or None
+        if snap is None and self._fut_cache:
+            return self._fut_cache[1]
+        self._fut_cache = (now_ms, snap)
+        return snap
+
 
 class HistoricalMarketData(MarketData):
     """Voor backtests: alle candles staan vooraf in geheugen; tijd wordt van buitenaf gezet."""
 
-    def __init__(self, data: dict[str, pd.DataFrame]):
+    def __init__(self, data: dict[str, pd.DataFrame], futures: dict[str, pd.DataFrame] | None = None):
         self.data = data
+        self.fut = futures or {}
         self.clock_ms = 0
+
+    def futures(self, now_ms: int) -> dict | None:
+        return futures_snapshot(self.fut, now_ms) or None if self.fut else None
 
     def now_ms(self) -> int:
         return self.clock_ms

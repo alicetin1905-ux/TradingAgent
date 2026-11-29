@@ -126,9 +126,34 @@ class ChartAgent:
             "swing_low": None if not _ok(row["swing_low"]) else float(row["swing_low"]),
         }
 
+    # ------------------------------------------------------ futures-data
+    def futures_score(self, fut: dict, frames: dict[str, pd.DataFrame]) -> dict:
+        """Futures-sentiment in [-1, 1]:
+          funding    : hoge positieve funding = markt overvol long -> licht bearish (en omgekeerd)
+          open int.  : stijgende OI in de richting van de prijsbeweging bevestigt die beweging;
+                       dalende OI (posities gesloten) verzwakt hem
+          long/short : uitzonderlijk veel longs t.o.v. de laatste ~4 dagen -> contrair bearish
+        """
+        p = self.params
+        parts: dict[str, float] = {}
+        fr = fut.get("funding_rate")
+        if fr is not None:
+            parts["funding"] = round(_clip(-(fr - 0.0001) / p.funding_extreme), 3)
+        oi = fut.get("oi_change_pct")
+        h1 = frames.get("1h")
+        if oi is not None and h1 is not None and len(h1) >= 5:
+            price_chg = (h1["close"].iloc[-1] / h1["close"].iloc[-5] - 1) * 100
+            parts["oi"] = round(_clip(np.sign(price_chg) * oi / 2.0), 3) if abs(price_chg) > 0.1 else 0.0
+        z = fut.get("ls_z")
+        if z is not None:
+            parts["ls"] = round(_clip(-z / 2.0), 3)
+        score = float(np.mean(list(parts.values()))) if parts else 0.0
+        return {**fut, "parts": parts, "score": round(score, 4)}
+
     # ---------------------------------------------------------- analyse
     def analyze(self, frames: dict[str, pd.DataFrame], now_ms: int, price: float | None = None,
-                threshold: float | None = None, relaxed: bool = False, last_call: bool = False) -> Signal:
+                threshold: float | None = None, relaxed: bool = False, last_call: bool = False,
+                futures: dict | None = None, news: dict | None = None) -> Signal:
         """Analyseert alle timeframes.
 
         threshold: overschrijft de entry-drempel (dagminimum-fallback)
@@ -153,6 +178,13 @@ class ChartAgent:
         weights = {tf: p.tf_weights.get(tf, 0) for tf in snap}
         wtotal = sum(weights.values()) or 1.0
         confluence = sum(weights[tf] * snap[tf]["score"] for tf in snap) / wtotal
+        fut = self.futures_score(futures, frames) if futures else None
+        if fut and fut["parts"]:
+            sig.snapshot["futures"] = fut
+            confluence = (1 - p.w_futures) * confluence + p.w_futures * fut["score"]
+        if news and news.get("count"):
+            sig.snapshot["news"] = {k: news[k] for k in ("score", "count", "bullish", "bearish", "neutraal")}
+            confluence = (1 - p.w_news) * confluence + p.w_news * max(-1.0, min(1.0, news["score"] * 2))
         direction = "long" if confluence > 0 else "short"
         sgn = 1 if direction == "long" else -1
         agreement = sum(weights[tf] for tf in snap if snap[tf]["score"] * sgn > 0.05) / wtotal

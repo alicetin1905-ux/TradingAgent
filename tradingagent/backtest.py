@@ -22,19 +22,20 @@ log = logging.getLogger(__name__)
 
 def run_backtest(cfg: Config, data: dict[str, pd.DataFrame], start_ms: int, end_ms: int,
                  step_minutes: int = 5, params: StrategyParams | None = None,
-                 learn: bool = True, storage_path: str | None = None) -> dict:
+                 learn: bool = True, storage_path: str | None = None,
+                 futures: dict[str, pd.DataFrame] | None = None) -> dict:
     cfg = copy.deepcopy(cfg)
     cfg.exchange.mode = "paper"
-    market = HistoricalMarketData(data)
+    market = HistoricalMarketData(data, futures if cfg.exchange.use_futures_data else None)
     if storage_path:
         Path(storage_path).unlink(missing_ok=True)
     storage = Storage(storage_path or ":memory:")
     params = copy.deepcopy(params) if params else StrategyParams()
     tmp_params = Path(cfg.data_dir) / "backtest_params.json"
-    orch = build(cfg, market=market, storage=storage, params=params, use_llm=False)
+    orch = build(cfg, market=market, storage=storage, params=params, use_llm=False, live_news=False)
     orch.review.params_path = tmp_params
     if not learn:
-        orch.review.review = lambda trade, now: storage.update_trade(trade["id"], reviewed=1)
+        orch.review.learning = False
 
     step = step_minutes * 60_000
     t = start_ms - start_ms % step + step

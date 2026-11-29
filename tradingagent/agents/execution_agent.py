@@ -10,7 +10,7 @@ from __future__ import annotations
 import logging
 from datetime import datetime, timezone
 
-from ..brokers import Broker
+from ..brokers import Broker, partial_level
 from ..config import RiskConfig
 from ..storage import Storage
 from .chart_agent import Signal
@@ -112,8 +112,10 @@ class ExecutionAgent:
             return False, f"stop te ver weg ({sl_pct:.2f}%)", 0.0
         if sl_pct < r.min_sl_distance_pct:
             return False, f"stop te dichtbij ({sl_pct:.2f}%)", 0.0
-        fee_cost = entry * 2 * r.taker_fee_pct / 100
-        rr = (abs(tp - entry) - fee_cost) / (abs(entry - sl) + fee_cost)
+        entry_fee = r.maker_fee_pct if r.order_type == "limit" else r.taker_fee_pct
+        fee_cost = entry * (entry_fee + r.taker_fee_pct) / 100      # pad naar de stop: entry + market-exit
+        tp_fee = entry * (entry_fee + r.maker_fee_pct) / 100        # pad naar het doel: entry + limit-exit
+        rr = (abs(tp - entry) - tp_fee) / (abs(entry - sl) + fee_cost)
         if rr < r.min_reward_risk:
             return False, f"reward/risk na fees {rr:.2f} < {r.min_reward_risk}", 0.0
 
@@ -144,12 +146,19 @@ class ExecutionAgent:
         pos = None
         if open_t:
             sgn = 1 if open_t["side"] == "long" else -1
-            upnl = sgn * ((price or open_t["entry_price"]) - open_t["entry_price"]) * open_t["amount"]
-            pos = {k: open_t[k] for k in ("id", "side", "entry_time", "entry_price", "amount", "stop_loss",
-                                          "initial_stop_loss", "take_profit", "breakeven_done", "risk_amount")}
-            pos.update(unrealized_pnl=round(upnl - (open_t["fees"] or 0), 2),
-                       unrealized_r=round((upnl - (open_t["fees"] or 0)) / open_t["risk_amount"], 2)
-                       if open_t["risk_amount"] else 0.0)
+            remaining = open_t.get("remaining_amount") or open_t["amount"]
+            if open_t["status"] == "pending":
+                upnl = 0.0
+            else:
+                upnl = sgn * ((price or open_t["entry_price"]) - open_t["entry_price"]) * remaining \
+                    + (open_t.get("partial_pnl") or 0) - (open_t["fees"] or 0)
+            pos = {k: open_t.get(k) for k in ("id", "side", "status", "entry_time", "entry_price", "amount",
+                                              "stop_loss", "initial_stop_loss", "take_profit", "breakeven_done",
+                                              "risk_amount", "entry_deadline", "partial_done", "partial_price",
+                                              "partial_pnl", "best_price", "order_type")}
+            pos.update(remaining_amount=remaining, partial_level=partial_level(open_t, r),
+                       unrealized_pnl=round(upnl, 2),
+                       unrealized_r=round(upnl / open_t["risk_amount"], 2) if open_t["risk_amount"] else 0.0)
         return {
             "ts": now_ms, "mode": self.mode, "price": price, "capital": r.capital_usd,
             "equity": round(eq, 2), "peak": round(peak, 2),
@@ -162,50 +171,82 @@ class ExecutionAgent:
         }
 
     # ----------------------------------------------------------- execute
-    def execute(self, sig: Signal, signal_id: int, now_ms: int, risk_factor: float = 1.0) -> dict | None:
+    def execute(self, sig: Signal, signal_id: int, now_ms: int, risk_factor: float = 1.0,
+                force_market: bool = False) -> dict | None:
         ok, reason, amount = self.evaluate(sig, now_ms, risk_factor)
         if not ok:
             log.info("Execution Agent weigert signaal: %s", reason)
             return None
-        fill = self.broker.open(sig.direction, amount, sig.stop_loss, sig.take_profit, now_ms)
-        # stop/target opnieuw verankeren op de werkelijke fill-prijs (zelfde afstanden)
-        shift = fill["price"] - sig.entry
-        sl, tp = sig.stop_loss + shift, sig.take_profit + shift
-        if self.mode != "paper":  # op de exchange staan de orders al op de signaalprijzen
-            sl, tp = sig.stop_loss, sig.take_profit
+        stub = {"side": sig.direction, "entry_price": sig.entry, "initial_stop_loss": sig.stop_loss,
+                "stop_loss": sig.stop_loss, "take_profit": sig.take_profit, "breakeven_at_r": sig.breakeven_at_r}
+        order_type = "market" if force_market else self.risk.order_type
+        res = self.broker.place_entry(sig.direction, amount, sig.entry, sig.stop_loss, sig.take_profit, stub, now_ms,
+                                      order_type=order_type)
+        sl, tp = sig.stop_loss, sig.take_profit
+        if res["status"] == "open":
+            price = res["price"]
+            if self.mode == "paper":   # paper market-order: stop/doel op de fill-prijs verankeren
+                shift = price - sig.entry
+                sl, tp = sl + shift, tp + shift
+        else:
+            price = res["limit"]
         trade = {
-            "signal_id": signal_id, "mode": self.mode, "side": sig.direction, "status": "open",
-            "entry_time": now_ms, "entry_price": fill["price"], "amount": fill["amount"],
+            "signal_id": signal_id, "mode": self.mode, "side": sig.direction, "status": res["status"],
+            "order_type": order_type, "created_time": now_ms,
+            "entry_time": res.get("time", now_ms), "entry_price": price, "amount": res["amount"],
+            "remaining_amount": res["amount"], "entry_limit": res.get("limit"), "entry_deadline": res.get("deadline"),
             "stop_loss": sl, "initial_stop_loss": sl, "take_profit": tp,
-            "breakeven_at_r": sig.breakeven_at_r, "breakeven_done": 0,
-            "risk_amount": abs(fill["price"] - sl) * fill["amount"],
-            "fees": fill["fee"], "order_ids": fill["order_ids"],
+            "breakeven_at_r": sig.breakeven_at_r, "breakeven_done": 0, "partial_done": 0, "partial_pnl": 0.0,
+            "best_price": price, "risk_amount": abs(price - sl) * res["amount"],
+            "fees": res["fee"], "order_ids": res["order_ids"],
         }
         trade["id"] = self.storage.add_trade(trade)
-        log.info("TRADE GEOPEND #%s %s %.4f BTC @ %.2f SL %.2f TP %.2f (%s)",
-                 trade["id"], sig.direction.upper(), fill["amount"], fill["price"], sl, tp, reason)
+        if res["status"] == "pending":
+            log.info("LIMIT-ORDER #%s %s %.4f BTC @ %.2f (geldig %d min) SL %.2f TP %.2f (%s)",
+                     trade["id"], sig.direction.upper(), res["amount"], price, self.risk.entry_timeout_minutes,
+                     sl, tp, reason)
+        else:
+            log.info("TRADE GEOPEND #%s %s %.4f BTC @ %.2f SL %.2f TP %.2f (%s)",
+                     trade["id"], sig.direction.upper(), res["amount"], price, sl, tp, reason)
         return trade
 
     # ------------------------------------------------------------ manage
     def manage(self, now_ms: int) -> dict | None:
-        """Bewaakt de open positie. Retourneert de gesloten trade als hij net dicht ging."""
+        """Bewaakt de open positie / limit-order. Retourneert de trade als hij net gesloten werd."""
         trade = self.storage.open_trade()
         if not trade:
             return None
+        was_pending = trade["status"] == "pending"
         upd = self.broker.poll(trade, now_ms)
         exit_info = upd.pop("exit", None)
         if upd:
+            if upd.get("status") == "open" and "risk_amount" not in upd:
+                ep = upd.get("entry_price", trade["entry_price"])
+                upd["risk_amount"] = abs(ep - trade["initial_stop_loss"]) * upd.get("amount", trade["amount"])
             self.storage.update_trade(trade["id"], **upd)
             trade.update(upd)
-        if exit_info is None and now_ms - trade["entry_time"] >= self.risk.max_hold_hours * 3_600_000:
-            exit_info = self.broker.close(trade, now_ms, "max_hold_time")
+        if trade["status"] == "cancelled":
+            log.info("Limit-order #%s niet gevuld binnen %d min - geannuleerd", trade["id"],
+                     self.risk.entry_timeout_minutes)
+            return None
+        if was_pending and trade["status"] == "open":
+            log.info("LIMIT-ORDER GEVULD #%s %s %.4f BTC @ %.2f", trade["id"], trade["side"].upper(),
+                     trade["amount"], trade["entry_price"])
+        if upd.get("partial_done") and not exit_info:
+            log.info("Eerste winstname #%s @ %.2f (+%.2f), stop naar break-even", trade["id"],
+                     trade["partial_price"], trade["partial_pnl"])
+        if exit_info is None and trade["status"] == "open":
+            limit = self.risk.runner_max_hold_hours if trade.get("partial_done") else self.risk.max_hold_hours
+            if now_ms - trade["entry_time"] >= limit * 3_600_000:
+                exit_info = self.broker.close(trade, now_ms, "max_hold_time")
         if exit_info is None:
             return None
         return self._finalize(trade, exit_info)
 
     def _finalize(self, trade: dict, ex: dict) -> dict:
         sgn = 1 if trade["side"] == "long" else -1
-        gross = sgn * (ex["price"] - trade["entry_price"]) * trade["amount"]
+        remaining = trade.get("remaining_amount") or trade["amount"]
+        gross = sgn * (ex["price"] - trade["entry_price"]) * remaining + (trade.get("partial_pnl") or 0)
         fees = (trade["fees"] or 0) + ex["fee"]
         pnl = gross - fees
         pnl_r = pnl / trade["risk_amount"] if trade["risk_amount"] else 0.0
@@ -216,6 +257,7 @@ class ExecutionAgent:
         self.storage.update_trade(trade["id"], **values)
         trade.update(values)
         self._update_peak(self.equity())
-        log.info("TRADE GESLOTEN #%s %s: %s @ %.2f  PnL %.2f (%.2fR)",
-                 trade["id"], trade["side"], ex["reason"], ex["price"], pnl, pnl_r)
+        log.info("TRADE GESLOTEN #%s %s: %s @ %.2f  PnL %.2f (%.2fR)%s",
+                 trade["id"], trade["side"], ex["reason"], ex["price"], pnl, pnl_r,
+                 " (incl. eerste winstname)" if trade.get("partial_done") else "")
         return trade

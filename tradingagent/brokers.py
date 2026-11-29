@@ -1,6 +1,12 @@
 """Brokers: PaperBroker (simulatie op echte koersen) en CcxtBroker (testnet/live).
 
 Hoeveelheden zijn altijd in BTC. De CcxtBroker rekent intern om naar contracten.
+
+Levenscyclus van een trade:
+  pending  -> post-only limit-order staat (maker). Niet gevuld voor de deadline -> cancelled.
+  open     -> SL (market, taker), eerste winstname (limit, maker) en TP (limit, maker) staan.
+              Bij de eerste winstname: deel eruit, SL naar break-even, daarna meeschuivende stop.
+  closed   -> volledig gesloten (stop, break-even, trailing stop, take-profit of houdtijd).
 """
 from __future__ import annotations
 
@@ -17,18 +23,37 @@ from .storage import Storage
 log = logging.getLogger(__name__)
 
 
+# ---------------------------------------------------------------- helpers
+def sgn_of(trade: dict) -> int:
+    return 1 if trade["side"] == "long" else -1
+
+
+def r_unit(trade: dict) -> float:
+    return abs(trade["entry_price"] - trade["initial_stop_loss"])
+
+
 def breakeven_price(trade: dict, fee_pct: float) -> float:
-    """Break-even inclusief round-trip fees."""
-    sgn = 1 if trade["side"] == "long" else -1
-    return trade["entry_price"] * (1 + sgn * 2 * fee_pct / 100)
+    """Break-even inclusief round-trip fees (conservatief met taker-tarief)."""
+    return trade["entry_price"] * (1 + sgn_of(trade) * 2 * fee_pct / 100)
 
 
 def breakeven_trigger(trade: dict) -> float | None:
     if not trade.get("breakeven_at_r"):
         return None
-    sgn = 1 if trade["side"] == "long" else -1
-    risk = abs(trade["entry_price"] - trade["initial_stop_loss"])
-    return trade["entry_price"] + sgn * trade["breakeven_at_r"] * risk
+    return trade["entry_price"] + sgn_of(trade) * trade["breakeven_at_r"] * r_unit(trade)
+
+
+def partial_level(trade: dict, risk: RiskConfig) -> float | None:
+    """Prijs van de eerste winstname, of None als die uit staat / niet tussen entry en TP ligt."""
+    if risk.partial_tp_fraction <= 0:
+        return None
+    lvl = breakeven_trigger(trade)
+    if lvl is None:
+        return None
+    s = sgn_of(trade)
+    if s * (lvl - trade["entry_price"]) <= 0 or s * (trade["take_profit"] - lvl) <= 0:
+        return None
+    return lvl
 
 
 class Broker:
@@ -36,7 +61,8 @@ class Broker:
 
     def balance(self) -> float: ...
     def round_amount(self, amount: float) -> float: ...
-    def open(self, side: str, amount: float, sl: float, tp: float, now_ms: int) -> dict: ...
+    def place_entry(self, side: str, amount: float, entry: float, sl: float, tp: float,
+                    trade_stub: dict, now_ms: int, order_type: str | None = None) -> dict: ...
     def poll(self, trade: dict, now_ms: int) -> dict: ...
     def close(self, trade: dict, now_ms: int, reason: str) -> dict: ...
     def apply_pnl(self, pnl: float) -> None: ...
@@ -44,8 +70,13 @@ class Broker:
 
 # ======================================================================= paper
 class PaperBroker(Broker):
-    """Simuleert fills candle-voor-candle op 1m data. Als SL en TP in dezelfde
-    candle geraakt worden, neemt de simulatie (conservatief) aan dat de SL eerst ging."""
+    """Simuleert orders candle-voor-candle op 1m data.
+
+    Conservatieve aannames:
+      * een limit-order vult alleen als de prijs er DOORHEEN gaat (niet bij aanraken);
+      * raakt een candle zowel de stop als een winstdoel, dan telt de stop;
+      * stop-wijzigingen (break-even, trailing) gelden pas vanaf de volgende candle.
+    """
 
     def __init__(self, market: MarketData, storage: Storage, risk: RiskConfig):
         self.market = market
@@ -63,58 +94,109 @@ class PaperBroker(Broker):
     def round_amount(self, amount: float) -> float:
         return float(int(amount * 10_000) / 10_000)   # 0.0001 BTC stappen (zoals OKX)
 
-    def _fill(self, price: float, side: str, opening: bool) -> float:
+    def _taker_fill(self, price: float, side: str, opening: bool) -> float:
         buy = (side == "long") == opening
         slip = self.risk.slippage_pct / 100
         return price * (1 + slip) if buy else price * (1 - slip)
 
-    def open(self, side, amount, sl, tp, now_ms):
-        price = self._fill(self.market.last_price(now_ms), side, opening=True)
-        fee = price * amount * self.risk.taker_fee_pct / 100
-        return {"price": price, "amount": amount, "fee": fee, "order_ids": {"checked_until": now_ms}}
+    def _fee(self, price: float, amount: float, maker: bool) -> float:
+        return price * amount * (self.risk.maker_fee_pct if maker else self.risk.taker_fee_pct) / 100
 
+    # --------------------------------------------------------------- entry
+    def place_entry(self, side, amount, entry, sl, tp, trade_stub, now_ms, order_type=None):
+        if (order_type or self.risk.order_type) == "market":
+            price = self._taker_fill(self.market.last_price(now_ms), side, opening=True)
+            return {"status": "open", "price": price, "amount": amount, "fee": self._fee(price, amount, False),
+                    "time": now_ms, "order_ids": {"checked_until": now_ms}}
+        return {"status": "pending", "limit": entry, "amount": amount, "fee": 0.0,
+                "deadline": now_ms + self.risk.entry_timeout_minutes * 60_000,
+                "order_ids": {"checked_until": now_ms}}
+
+    # ---------------------------------------------------------------- poll
     def poll(self, trade, now_ms):
-        """Loopt de 1m candles sinds de laatste check af. Retourneert updates en evt. exit."""
         since = trade["order_ids"].get("checked_until", trade["entry_time"])
-        # de candle waarin de entry viel telt mee vanaf de volgende minuut
-        start = since - since % 60_000
-        candles = self.market.candles("1m", start, now_ms)
+        candles = self.market.candles("1m", since - since % 60_000, now_ms)
         candles = candles[candles["ts"] + 60_000 > since]
-        sl, be_done = trade["stop_loss"], bool(trade["breakeven_done"])
-        trigger = breakeven_trigger(trade)
-        long = trade["side"] == "long"
-        updates: dict[str, Any] = {}
+        t = dict(trade)
+        upd: dict[str, Any] = {}
         checked = since
-        for _, c in candles.iterrows():
-            hit_sl = c["low"] <= sl if long else c["high"] >= sl
-            hit_tp = c["high"] >= trade["take_profit"] if long else c["low"] <= trade["take_profit"]
-            exit_ts = int(c["ts"]) + 60_000
-            if hit_sl:
-                # gap door de stop heen -> fill op open
-                px = min(sl, c["open"]) if long else max(sl, c["open"])
-                reason = "breakeven" if be_done else "stop_loss"
-                updates.update(stop_loss=sl, breakeven_done=int(be_done))
-                updates["exit"] = self._exit(trade, px, exit_ts, reason)
-                return updates
-            if hit_tp:
-                updates.update(stop_loss=sl, breakeven_done=int(be_done))
-                updates["exit"] = self._exit(trade, trade["take_profit"], exit_ts, "take_profit", slip=False)
-                return updates
-            if not be_done and trigger is not None and (c["high"] >= trigger if long else c["low"] <= trigger):
-                be_done = True
-                sl = breakeven_price(trade, self.risk.taker_fee_pct)
-            checked = exit_ts
-        updates.update(stop_loss=sl, breakeven_done=int(be_done))
-        updates["order_ids"] = {**trade["order_ids"], "checked_until": max(checked, since)}
-        return updates
+        for c in candles.itertuples():
+            end = int(c.ts) + 60_000
+            if t["status"] == "pending":
+                if c.ts >= t["entry_deadline"]:
+                    upd["status"] = "cancelled"
+                    break
+                filled = c.low < t["entry_limit"] if t["side"] == "long" else c.high > t["entry_limit"]
+                if not filled:
+                    checked = end
+                    continue
+                fee = self._fee(t["entry_limit"], t["amount"], maker=True)
+                t.update(status="open", entry_price=t["entry_limit"], entry_time=end, fees=(t["fees"] or 0) + fee,
+                         remaining_amount=t["amount"], best_price=t["entry_limit"])
+                upd.update({k: t[k] for k in ("status", "entry_price", "entry_time", "fees",
+                                             "remaining_amount", "best_price")})
+                # dezelfde candle kan ook de stop raken -> hieronder controleren
+            exit_info = self._step_open(t, c, end, upd)
+            checked = end
+            if exit_info:
+                upd["exit"] = exit_info
+                break
+        upd["order_ids"] = {**trade["order_ids"], "checked_until": max(checked, since)}
+        return upd
 
-    def _exit(self, trade, price, ts, reason, slip=True) -> dict:
-        px = self._fill(price, trade["side"], opening=False) if slip else price
-        fee = px * trade["amount"] * self.risk.taker_fee_pct / 100
-        return {"price": px, "time": ts, "reason": reason, "fee": fee}
+    def _step_open(self, t: dict, c, end: int, upd: dict) -> dict | None:
+        """Verwerkt één candle voor een open positie. Muteert t en upd."""
+        s = sgn_of(t)
+        long = s > 0
+        sl, tp = t["stop_loss"], t["take_profit"]
+        remaining = t["remaining_amount"] or t["amount"]
+        # 1. stop eerst (conservatief)
+        if (c.low <= sl) if long else (c.high >= sl):
+            px = min(sl, c.open) if long else max(sl, c.open)
+            px = self._taker_fill(px, t["side"], opening=False)
+            be = breakeven_price(t, self.risk.taker_fee_pct)
+            reason = "trailing_stop" if t.get("partial_done") and s * (sl - be) > 1e-9 else (
+                "breakeven" if t.get("breakeven_done") else "stop_loss")
+            return {"price": px, "time": end, "reason": reason, "fee": self._fee(px, remaining, False)}
+        # 2. eerste winstname
+        lvl = partial_level(t, self.risk)
+        if lvl is not None and not t.get("partial_done") and ((c.high > lvl) if long else (c.low < lvl)):
+            part = self.round_amount(t["amount"] * self.risk.partial_tp_fraction)
+            if 0 < part < remaining:
+                gross = s * (lvl - t["entry_price"]) * part
+                t["partial_done"], t["partial_price"] = 1, lvl
+                t["partial_pnl"] = (t.get("partial_pnl") or 0) + gross
+                t["fees"] = (t["fees"] or 0) + self._fee(lvl, part, maker=True)
+                t["remaining_amount"] = remaining = round(remaining - part, 8)
+                upd.update(partial_done=1, partial_price=lvl, partial_pnl=t["partial_pnl"],
+                           fees=t["fees"], remaining_amount=remaining)
+                new_sl = breakeven_price(t, self.risk.taker_fee_pct)
+                if s * (new_sl - t["stop_loss"]) > 0:
+                    t["stop_loss"], t["breakeven_done"] = new_sl, 1
+                    upd.update(stop_loss=new_sl, breakeven_done=1)
+        # 3. take-profit (limit -> moet erdoorheen)
+        if (c.high > tp) if long else (c.low < tp):
+            return {"price": tp, "time": end, "reason": "take_profit", "fee": self._fee(tp, remaining, True)}
+        # 4. break-even zonder gedeeltelijke winstname
+        trig = breakeven_trigger(t)
+        if lvl is None and not t.get("breakeven_done") and trig is not None and \
+                ((c.high >= trig) if long else (c.low <= trig)):
+            t["stop_loss"], t["breakeven_done"] = breakeven_price(t, self.risk.taker_fee_pct), 1
+            upd.update(stop_loss=t["stop_loss"], breakeven_done=1)
+        # 5. meeschuivende stop na de eerste winstname
+        best = t.get("best_price") or t["entry_price"]
+        best = max(best, c.high) if long else min(best, c.low)
+        t["best_price"] = upd["best_price"] = best
+        if t.get("partial_done"):
+            trail = best - s * self.risk.trail_r * r_unit(t)
+            if s * (trail - t["stop_loss"]) > 0:
+                t["stop_loss"] = upd["stop_loss"] = trail
+        return None
 
     def close(self, trade, now_ms, reason):
-        return self._exit(trade, self.market.last_price(now_ms), now_ms, reason)
+        px = self._taker_fill(self.market.last_price(now_ms), trade["side"], opening=False)
+        remaining = trade.get("remaining_amount") or trade["amount"]
+        return {"price": px, "time": now_ms, "reason": reason, "fee": self._fee(px, remaining, False)}
 
 
 # ======================================================================== ccxt
@@ -151,6 +233,9 @@ class CcxtBroker(Broker):
     def _contracts(self, amount_btc: float) -> float:
         return float(self.ex.amount_to_precision(self.symbol, amount_btc / self.contract_size))
 
+    def _px(self, price: float) -> float:
+        return float(self.ex.price_to_precision(self.symbol, price))
+
     def round_amount(self, amount: float) -> float:
         try:
             return self._contracts(amount) * self.contract_size
@@ -165,21 +250,28 @@ class CcxtBroker(Broker):
     def apply_pnl(self, pnl: float) -> None:
         pass  # de exchange houdt de echte balans bij
 
-    def _conditional(self, kind: str, side: str, contracts: float, price: float) -> str:
-        close_side = "sell" if side == "long" else "buy"
-        params = {"reduceOnly": True, ("stopLossPrice" if kind == "sl" else "takeProfitPrice"): price}
-        order = self.ex.create_order(self.symbol, "market", close_side, contracts, None, params)
+    def _close_side(self, side: str) -> str:
+        return "sell" if side == "long" else "buy"
+
+    def _stop(self, side: str, contracts: float, price: float) -> str:
+        order = self.ex.create_order(self.symbol, "market", self._close_side(side), contracts, None,
+                                     {"reduceOnly": True, "stopLossPrice": self._px(price)})
         return str(order["id"])
 
-    def _cancel(self, order_id: str | None) -> None:
+    def _limit_exit(self, side: str, contracts: float, price: float) -> str:
+        order = self.ex.create_order(self.symbol, "limit", self._close_side(side), contracts, self._px(price),
+                                     {"reduceOnly": True})
+        return str(order["id"])
+
+    def _cancel(self, order_id: str | None, trigger: bool = False) -> None:
         if not order_id:
             return
-        for params in ({"stop": True, "trigger": True}, {}):
+        for params in (({"stop": True, "trigger": True}, {}) if trigger else ({}, {"stop": True, "trigger": True})):
             try:
                 self.ex.cancel_order(order_id, self.symbol, params)
                 return
             except ccxt.OrderNotFound:
-                return
+                continue
             except Exception as e:
                 log.debug("cancel %s met %s: %s", order_id, params, e)
 
@@ -189,57 +281,136 @@ class CcxtBroker(Broker):
                 return abs(float(p["contracts"]))
         return 0.0
 
-    # ------------------------------------------------------------- orders
-    def open(self, side, amount, sl, tp, now_ms):
-        contracts = self._contracts(amount)
-        order = self.ex.create_order(self.symbol, "market", "buy" if side == "long" else "sell", contracts)
-        time.sleep(1)
+    def _protect(self, trade: dict, contracts: float) -> dict:
+        """Plaatst SL + winstdoelen voor een net gevulde positie."""
+        side, ids = trade["side"], {"contracts": contracts}
         try:
-            order = self.ex.fetch_order(order["id"], self.symbol)
-        except Exception:
-            pass
-        price = float(order.get("average") or order.get("price") or self.ex.fetch_ticker(self.symbol)["last"])
-        filled = float(order.get("filled") or contracts)
-        ids = {"entry": str(order["id"]), "contracts": filled}
-        try:
-            ids["sl"] = self._conditional("sl", side, filled, float(self.ex.price_to_precision(self.symbol, sl)))
+            ids["sl"] = self._stop(side, contracts, trade["stop_loss"])
         except Exception as e:
             log.error("STOP-LOSS PLAATSEN MISLUKT (%s) - positie wordt direct gesloten", e)
-            self.ex.create_order(self.symbol, "market", "sell" if side == "long" else "buy", filled, None,
-                                 {"reduceOnly": True})
+            self.ex.create_order(self.symbol, "market", self._close_side(side), contracts, None, {"reduceOnly": True})
             raise
+        lvl = partial_level(trade, self.risk)
+        c1 = float(self.ex.amount_to_precision(self.symbol, contracts * self.risk.partial_tp_fraction)) if lvl else 0.0
         try:
-            ids["tp"] = self._conditional("tp", side, filled, float(self.ex.price_to_precision(self.symbol, tp)))
+            if lvl and 0 < c1 < contracts:
+                ids["tp1"], ids["tp1_contracts"] = self._limit_exit(side, c1, lvl), c1
+                ids["tp"] = self._limit_exit(side, float(self.ex.amount_to_precision(self.symbol, contracts - c1)),
+                                             trade["take_profit"])
+            else:
+                ids["tp"] = self._limit_exit(side, contracts, trade["take_profit"])
         except Exception as e:
             log.warning("take-profit plaatsen mislukt (%s); positie blijft beschermd door SL", e)
-        fee = float((order.get("fee") or {}).get("cost") or price * filled * self.contract_size * self.risk.taker_fee_pct / 100)
-        return {"price": price, "amount": filled * self.contract_size, "fee": fee, "order_ids": ids}
+        return ids
+
+    # ------------------------------------------------------------- orders
+    def place_entry(self, side, amount, entry, sl, tp, trade_stub, now_ms, order_type=None):
+        contracts = self._contracts(amount)
+        open_side = "buy" if side == "long" else "sell"
+        if (order_type or self.risk.order_type) == "market":
+            order = self.ex.create_order(self.symbol, "market", open_side, contracts)
+            time.sleep(1)
+            try:
+                order = self.ex.fetch_order(order["id"], self.symbol)
+            except Exception:
+                pass
+            price = float(order.get("average") or order.get("price") or self.ex.fetch_ticker(self.symbol)["last"])
+            filled = float(order.get("filled") or contracts)
+            ids = self._protect({**trade_stub, "entry_price": price}, filled)
+            ids["entry"] = str(order["id"])
+            fee = float((order.get("fee") or {}).get("cost") or price * filled * self.contract_size * self.risk.taker_fee_pct / 100)
+            return {"status": "open", "price": price, "amount": filled * self.contract_size, "fee": fee,
+                    "time": now_ms, "order_ids": ids}
+        t = self.ex.fetch_ticker(self.symbol)
+        price = self._px(float((t.get("bid") if side == "long" else t.get("ask")) or t["last"]))
+        order = self.ex.create_order(self.symbol, "limit", open_side, contracts, price, {"postOnly": True})
+        return {"status": "pending", "limit": price, "amount": contracts * self.contract_size, "fee": 0.0,
+                "deadline": now_ms + self.risk.entry_timeout_minutes * 60_000,
+                "order_ids": {"entry": str(order["id"]), "contracts_req": contracts}}
 
     def poll(self, trade, now_ms):
+        if trade["status"] == "pending":
+            return self._poll_pending(trade, now_ms)
+        return self._poll_open(trade, now_ms)
+
+    def _poll_pending(self, trade, now_ms) -> dict:
         ids = dict(trade["order_ids"])
-        updates: dict[str, Any] = {}
-        if self._position_contracts() == 0:
-            self._cancel(ids.get("sl"))
+        o = self.ex.fetch_order(ids["entry"], self.symbol)
+        filled = float(o.get("filled") or 0)
+        done = o.get("status") == "closed"
+        if not done and now_ms < trade["entry_deadline"] and o.get("status") == "open":
+            return {}
+        if not done and o.get("status") == "open":
+            self._cancel(ids["entry"])
+            o = self.ex.fetch_order(ids["entry"], self.symbol)
+            filled = float(o.get("filled") or 0)
+        if filled <= 0:
+            log.info("Limit-order niet gevuld (%s) - geannuleerd", o.get("status"))
+            return {"status": "cancelled"}
+        price = float(o.get("average") or o.get("price") or trade["entry_limit"])
+        stub = {**trade, "entry_price": price}
+        ids.update(self._protect(stub, filled))
+        amount = filled * self.contract_size
+        fee = float((o.get("fee") or {}).get("cost") or price * amount * self.risk.maker_fee_pct / 100)
+        return {"status": "open", "entry_price": price, "entry_time": now_ms, "amount": amount,
+                "remaining_amount": amount, "fees": (trade["fees"] or 0) + fee, "best_price": price,
+                "order_ids": ids}
+
+    def _poll_open(self, trade, now_ms) -> dict:
+        ids = dict(trade["order_ids"])
+        upd: dict[str, Any] = {}
+        contracts = self._position_contracts()
+        if contracts == 0:
+            self._cancel(ids.get("sl"), trigger=True)
+            self._cancel(ids.get("tp1"))
             self._cancel(ids.get("tp"))
-            updates["exit"] = self._exit_from_fills(trade, now_ms)
-            return updates
-        trigger = breakeven_trigger(trade)
-        if not trade["breakeven_done"] and trigger is not None:
-            last = float(self.ex.fetch_ticker(self.symbol)["last"])
-            if (last >= trigger) if trade["side"] == "long" else (last <= trigger):
-                new_sl = float(self.ex.price_to_precision(self.symbol, breakeven_price(trade, self.risk.taker_fee_pct)))
-                new_id = self._conditional("sl", trade["side"], ids["contracts"], new_sl)
-                self._cancel(ids.get("sl"))
+            upd["exit"] = self._exit_from_fills(trade, now_ms)
+            return upd
+        s = sgn_of(trade)
+        last = float(self.ex.fetch_ticker(self.symbol)["last"])
+        best = trade.get("best_price") or trade["entry_price"]
+        best = max(best, last) if s > 0 else min(best, last)
+        upd["best_price"] = best
+        # eerste winstname gevuld?
+        if ids.get("tp1") and not trade.get("partial_done") and contracts < ids["contracts"] - 1e-9:
+            part_c = ids["contracts"] - contracts
+            lvl = partial_level(trade, self.risk) or last
+            part = part_c * self.contract_size
+            new_sl = breakeven_price(trade, self.risk.taker_fee_pct)
+            new_id = self._stop(trade["side"], contracts, new_sl)
+            self._cancel(ids.get("sl"), trigger=True)
+            ids.update(sl=new_id, contracts=contracts, partial_time=now_ms)
+            upd.update(partial_done=1, partial_price=lvl, partial_pnl=(trade.get("partial_pnl") or 0) + s * (lvl - trade["entry_price"]) * part,
+                       fees=(trade["fees"] or 0) + lvl * part * self.risk.maker_fee_pct / 100,
+                       remaining_amount=contracts * self.contract_size, stop_loss=self._px(new_sl),
+                       breakeven_done=1, order_ids=ids)
+            log.info("Eerste winstname gevuld (%.4f BTC @ %.2f), stop naar break-even", part, lvl)
+            return upd
+        if trade.get("partial_done"):
+            trail = best - s * self.risk.trail_r * r_unit(trade)
+            if s * (trail - trade["stop_loss"]) > 0.2 * r_unit(trade):   # niet bij elke tik verplaatsen
+                new_id = self._stop(trade["side"], contracts, trail)
+                self._cancel(ids.get("sl"), trigger=True)
                 ids["sl"] = new_id
-                updates.update(stop_loss=new_sl, breakeven_done=1, order_ids=ids)
+                upd.update(stop_loss=self._px(trail), order_ids=ids)
+                log.info("Trailing stop verplaatst naar %.2f", trail)
+        elif not ids.get("tp1") and not trade["breakeven_done"]:
+            trig = breakeven_trigger(trade)
+            if trig is not None and ((last >= trig) if s > 0 else (last <= trig)):
+                new_sl = breakeven_price(trade, self.risk.taker_fee_pct)
+                new_id = self._stop(trade["side"], contracts, new_sl)
+                self._cancel(ids.get("sl"), trigger=True)
+                ids["sl"] = new_id
+                upd.update(stop_loss=self._px(new_sl), breakeven_done=1, order_ids=ids)
                 log.info("Stop verplaatst naar break-even %.2f", new_sl)
-        return updates
+        return upd
 
     def _exit_from_fills(self, trade, now_ms) -> dict:
-        close_side = "sell" if trade["side"] == "long" else "buy"
+        close_side = self._close_side(trade["side"])
+        after = trade["order_ids"].get("partial_time") or trade["entry_time"]
         try:
             fills = [f for f in self.ex.fetch_my_trades(self.symbol, since=trade["entry_time"])
-                     if f["side"] == close_side and f["timestamp"] > trade["entry_time"]]
+                     if f["side"] == close_side and f["timestamp"] > after]
         except Exception as e:
             log.warning("fetch_my_trades: %s", e)
             fills = []
@@ -251,16 +422,24 @@ class CcxtBroker(Broker):
         else:
             price, fee, ts = float(self.ex.fetch_ticker(self.symbol)["last"]), 0.0, now_ms
         d_sl, d_tp = abs(price - trade["stop_loss"]), abs(price - trade["take_profit"])
-        reason = "take_profit" if d_tp < d_sl else ("breakeven" if trade["breakeven_done"] else "stop_loss")
+        if d_tp < d_sl:
+            reason = "take_profit"
+        elif trade.get("partial_done") and sgn_of(trade) * (trade["stop_loss"] - trade["entry_price"]) > 0:
+            reason = "trailing_stop"
+        else:
+            reason = "breakeven" if trade["breakeven_done"] else "stop_loss"
         return {"price": price, "time": ts, "reason": reason, "fee": fee}
 
     def close(self, trade, now_ms, reason):
         ids = trade["order_ids"]
+        if trade["status"] == "pending":
+            self._cancel(ids.get("entry"))
         contracts = self._position_contracts()
         if contracts > 0:
-            self.ex.create_order(self.symbol, "market", "sell" if trade["side"] == "long" else "buy",
-                                 contracts, None, {"reduceOnly": True})
-        self._cancel(ids.get("sl"))
+            self.ex.create_order(self.symbol, "market", self._close_side(trade["side"]), contracts, None,
+                                 {"reduceOnly": True})
+        self._cancel(ids.get("sl"), trigger=True)
+        self._cancel(ids.get("tp1"))
         self._cancel(ids.get("tp"))
         time.sleep(1)
         ex = self._exit_from_fills(trade, now_ms)

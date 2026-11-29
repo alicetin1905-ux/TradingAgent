@@ -32,6 +32,7 @@ CREATE TABLE IF NOT EXISTS trades (
     pnl REAL, pnl_r REAL, fees REAL,
     order_ids TEXT,
     review_due INTEGER, reviewed INTEGER DEFAULT 0
+    -- extra kolommen staan in MIGRATIONS (ook voor bestaande databases)
 );
 CREATE TABLE IF NOT EXISTS reviews (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -44,7 +45,23 @@ CREATE TABLE IF NOT EXISTS param_changes (
     ts INTEGER, trade_id INTEGER, param TEXT, old REAL, new REAL, reason TEXT
 );
 CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT);
+CREATE TABLE IF NOT EXISTS news (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    uid TEXT UNIQUE, ts INTEGER, source TEXT, title TEXT, url TEXT,
+    label TEXT, score REAL, method TEXT
+);
+CREATE INDEX IF NOT EXISTS news_ts ON news(ts);
 """
+
+# status: pending (limit-order staat) / open / closed / cancelled (limit niet gevuld)
+MIGRATIONS = {
+    "trades": {
+        "order_type": "TEXT", "entry_limit": "REAL", "entry_deadline": "INTEGER",
+        "remaining_amount": "REAL", "partial_done": "INTEGER DEFAULT 0", "partial_price": "REAL",
+        "partial_pnl": "REAL DEFAULT 0", "best_price": "REAL", "created_time": "INTEGER",
+    },
+    "reviews": {"news": "TEXT"},
+}
 
 
 class Storage:
@@ -54,6 +71,11 @@ class Storage:
         self.conn = sqlite3.connect(str(path), check_same_thread=False)
         self.conn.row_factory = sqlite3.Row
         self.conn.executescript(SCHEMA)
+        for table, cols in MIGRATIONS.items():
+            have = {r["name"] for r in self.conn.execute(f"PRAGMA table_info({table})")}
+            for col, typ in cols.items():
+                if col not in have:
+                    self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {typ}")
         self.conn.commit()
 
     # ------------------------------------------------------------- generic
@@ -111,10 +133,11 @@ class Storage:
 
     def open_trade(self) -> dict | None:
         return self._trade(self.conn.execute(
-            "SELECT * FROM trades WHERE status = 'open' ORDER BY id DESC LIMIT 1").fetchone())
+            "SELECT * FROM trades WHERE status IN ('pending', 'open') ORDER BY id DESC LIMIT 1").fetchone())
 
     def trades_since(self, ts_ms: int) -> list[dict]:
-        rows = self.conn.execute("SELECT * FROM trades WHERE entry_time >= ? ORDER BY id", (ts_ms,)).fetchall()
+        rows = self.conn.execute("SELECT * FROM trades WHERE entry_time >= ? AND status != 'cancelled' ORDER BY id",
+                                 (ts_ms,)).fetchall()
         return [self._trade(r) for r in rows]
 
     def closed_trades(self) -> list[dict]:
@@ -122,7 +145,7 @@ class Storage:
         return [self._trade(r) for r in rows]
 
     def last_entry_time(self) -> int | None:
-        r = self.conn.execute("SELECT MAX(entry_time) AS t FROM trades").fetchone()
+        r = self.conn.execute("SELECT MAX(entry_time) AS t FROM trades WHERE status != 'cancelled'").fetchone()
         return r["t"] if r and r["t"] is not None else None
 
     def realized_pnl_since(self, ts_ms: int) -> float:
@@ -140,7 +163,7 @@ class Storage:
     # ------------------------------------------------------------- reviews
     def add_review(self, review: dict) -> int:
         review = dict(review)
-        for k in ("diagnoses", "adjustments", "llm_analysis"):
+        for k in ("diagnoses", "adjustments", "llm_analysis", "news"):
             if not isinstance(review.get(k), (str, type(None))):
                 review[k] = json.dumps(review[k])
         return self._insert("reviews", review)
@@ -154,6 +177,28 @@ class Storage:
 
     def param_changes(self) -> list[dict]:
         return [dict(r) for r in self.conn.execute("SELECT * FROM param_changes ORDER BY id").fetchall()]
+
+    # ---------------------------------------------------------------- news
+    def has_news(self, uid: str) -> bool:
+        return self.conn.execute("SELECT 1 FROM news WHERE uid = ?", (uid,)).fetchone() is not None
+
+    def add_news(self, item: dict) -> None:
+        self.conn.execute("INSERT OR IGNORE INTO news (uid, ts, source, title, url, label, score, method) "
+                          "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                          (item["uid"], item["ts"], item["source"], item["title"], item.get("url"),
+                           item["label"], item["score"], item.get("method")))
+        self.conn.commit()
+
+    def news_by_method(self, method: str) -> list[dict]:
+        return [dict(r) for r in self.conn.execute("SELECT * FROM news WHERE method = ?", (method,))]
+
+    def update_news(self, news_id: int, label: str, score: float) -> None:
+        self.conn.execute("UPDATE news SET label = ?, score = ? WHERE id = ?", (label, score, news_id))
+        self.conn.commit()
+
+    def news_between(self, start_ms: int, end_ms: int) -> list[dict]:
+        rows = self.conn.execute("SELECT * FROM news WHERE ts >= ? AND ts <= ? ORDER BY ts", (start_ms, end_ms))
+        return [dict(r) for r in rows]
 
     # ------------------------------------------------------------------ kv
     def get_kv(self, key: str, default: Any = None) -> Any:

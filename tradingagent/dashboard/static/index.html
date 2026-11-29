@@ -86,6 +86,7 @@ header{position:relative;z-index:2;display:flex;align-items:center;gap:20px;flex
 .kv .k{color:var(--muted);font-family:var(--mono);font-size:10px;letter-spacing:.12em;text-transform:uppercase;align-self:center}
 .kv .v{font-family:var(--mono);font-variant-numeric:tabular-nums;text-align:right}
 .tfgrid{display:grid;gap:5px}
+#c-fut .tf{grid-template-columns:52px minmax(0,1fr) 128px}
 .tf{display:grid;grid-template-columns:34px 1fr 46px 40px;align-items:center;gap:10px;padding:4px 6px;border-radius:7px;cursor:default;position:relative}
 .tf:hover{background:rgba(255,255,255,.04)}
 .tf .n{font-family:var(--mono);font-size:11px;color:var(--muted)}
@@ -245,6 +246,8 @@ header{position:relative;z-index:2;display:flex;align-items:center;gap:20px;flex
     </div>
     <div class="sec"><span>Timeframes</span><b>score · gewicht · RSI</b></div>
     <div class="tfgrid" id="c-tfs"></div>
+    <div class="sec"><span>Futures- &amp; nieuws-sentiment</span><b id="c-fut-w"></b></div>
+    <div class="tfgrid" id="c-fut"></div>
     <div class="sec"><span>Beslissing</span><b id="c-age"></b></div>
     <ul class="reasons" id="c-reasons"></ul>
     <div class="foot"><span id="c-foot1">—</span><span id="c-foot2">—</span></div>
@@ -299,6 +302,8 @@ header{position:relative;z-index:2;display:flex;align-items:center;gap:20px;flex
           <div class="mini"><div class="k">Trades</div><div class="v" id="r-n">—</div></div>
           <div class="mini"><div class="k">Profit f.</div><div class="v" id="r-pf">—</div></div>
           <div class="mini"><div class="k">Gem. R</div><div class="v" id="r-avgr">—</div></div>
+          <div class="mini"><div class="k">Fees</div><div class="v" id="r-fees">—</div></div>
+          <div class="mini"><div class="k">Niet gevuld</div><div class="v" id="r-canc">—</div></div>
         </div>
       </div>
       <div>
@@ -309,7 +314,9 @@ header{position:relative;z-index:2;display:flex;align-items:center;gap:20px;flex
       </div>
       <div>
         <div class="sec" style="margin-top:0"><span>Bijsturing Chart Agent</span><b id="r-chg-n"></b></div>
-        <div class="list" id="r-changes" style="max-height:420px"></div>
+        <div class="list" id="r-changes" style="max-height:220px"></div>
+        <div class="sec"><span>Nieuws</span><b id="r-news-n"></b></div>
+        <div class="list" id="r-news" style="max-height:230px"></div>
       </div>
     </div>
   </section>
@@ -337,7 +344,8 @@ const dt = ms => ms ? new Date(ms).toLocaleString("nl-NL",{day:"2-digit",month:"
 const LABELS = {stop_te_krap:"stop te krap", verkeerde_richting:"verkeerde richting", lage_overtuiging:"lage overtuiging",
   tegen_htf_trend:"tegen HTF-trend", te_volatiel:"te volatiel", te_laat_ingestapt:"te laat ingestapt", slechte_timing:"slechte timing",
   zijwaartse_markt:"zijwaartse markt", winst_weggegeven:"winst weggegeven", winst_drempel_terug:"drempel terug",
-  tp_te_dichtbij:"TP te dichtbij", tp_te_ver:"TP te ver", breakeven_te_vroeg:"break-even te vroeg", tf_accuracy:"timeframe-nauwkeurigheid"};
+  tp_te_dichtbij:"TP te dichtbij", futures_accuracy:"futures-nauwkeurigheid", nieuws_tegen_trade:"nieuws tegen trade",
+  nieuws_tijdens_trade:"nieuws tijdens trade", nieuws_nauwkeurigheid:"nieuws-nauwkeurigheid", tp_te_ver:"TP te ver", breakeven_te_vroeg:"break-even te vroeg", tf_accuracy:"timeframe-nauwkeurigheid"};
 const lbl = c => LABELS[c] || c;
 
 /* ---------- tooltip ---------- */
@@ -409,6 +417,25 @@ function renderChart(c){
     row.querySelector(".wbar i").style.width = ((w[tf] || 0) / maxW * 100) + "%";
     const se = row.querySelector(".s"); se.textContent = d.rsi != null ? d.rsi.toFixed(0) : "—";
     se.style.color = d.rsi > 70 ? "var(--short)" : d.rsi < 30 ? "var(--long)" : "var(--muted)"; });
+  const f = c.futures, fb = $("c-fut");
+  $("c-fut-w").textContent = `futures ${pct(c.w_futures, 0)} · nieuws ${pct(c.w_news, 0)}`;
+  const frow = (name, val, part, tipRows) => { const w = Math.min(50, Math.abs(part || 0) * 50), pos = (part || 0) >= 0;
+    return `<div class="tf" data-tip='${esc(JSON.stringify(tipRows))}'><span class="n" style="width:auto">${name}</span>
+      <div class="bar"><i style="left:${pos ? 50 : 50 - w}%;width:${w}%;background:${pos ? "#34d399" : "#fb7185"};box-shadow:0 0 8px ${pos ? "#34d399" : "#fb7185"}"></i></div>
+      <span class="s" style="color:var(--text);white-space:nowrap">${val}</span></div>`; };
+  fb.innerHTML = !f ? `<div class="tf"><span class="n" style="width:auto">Futures</span><span></span><span class="s muted">geen data</span></div>` : [
+    f.funding_rate != null ? frow("Fund.", (f.funding_rate * 100).toFixed(4) + "%", f.parts.funding,
+      [["Funding per 8u", (f.funding_rate * 100).toFixed(4) + "%"], ["Uitleg", "hoog = overvol long → bearish"], ["Bijdrage", signed(f.parts.funding, 2)]]) : "",
+    f.oi_change_pct != null ? frow("OI 4u", signed(f.oi_change_pct, 2) + "%", f.parts.oi,
+      [["Open interest 4u", signed(f.oi_change_pct, 2) + "%"], ["Uitleg", "stijgend mét de prijs = bevestiging"], ["Bijdrage", signed(f.parts.oi, 2)]]) : "",
+    f.ls_ratio != null ? frow("L/S", num(f.ls_ratio, 2) + " (z " + signed(f.ls_z, 1) + ")", f.parts.ls,
+      [["Long/short-verhouding", num(f.ls_ratio, 2)], ["Z-score (4 dagen)", signed(f.ls_z, 2)], ["Uitleg", "uitzonderlijk veel longs → bearish"], ["Bijdrage", signed(f.parts.ls, 2)]]) : "",
+  ].join("");
+  const n = c.news;
+  fb.innerHTML += n && n.count ? frow("Nieuws", `${n.bullish}▲ ${n.bearish}▼ · ${signed(n.score, 2)}`, Math.max(-1, Math.min(1, n.score * 2)),
+      [["Nieuws (6 uur)", n.count + " koppen"], ["Bullish / bearish", n.bullish + " / " + n.bearish], ["Score", signed(n.score, 2)],
+       ["Gewicht", pct(c.w_news, 0)]]) : `<div class="tf"><span class="n" style="width:auto">Nieuws</span><span></span><span class="s muted">geen recente koppen</span></div>`;
+  fb.querySelectorAll(".tf[data-tip]").forEach(el => bindTip(el, () => JSON.parse(el.dataset.tip)));
   const rs = c.reasons || [];
   $("c-reasons").innerHTML = rs.map(r => `<li class="${dir !== "none" && r.startsWith(dir) ? "ok" : ""}">${esc(r)}</li>`).join("") || "<li>—</li>";
   $("c-age").textContent = "analyse " + ago(c.ts, lastState?.server_time ?? Date.now());
@@ -436,8 +463,9 @@ function renderExec(e, s){
   const pill = $("e-pill");
   if (!e){ pill.textContent = "GEEN DATA"; spark($("e-spark"), s.equity_curve, "#a78bfa"); return; }
   const dayHit = e.day_pnl <= -e.day_limit;
-  pill.textContent = e.halted ? "■ KILL SWITCH" : dayHit ? "■ DAGLIMIET" : e.position ? "● IN POSITIE" : "● GEREED";
-  pill.style.color = e.halted || dayHit ? "var(--short)" : e.position ? "var(--exec)" : "var(--long)";
+  const pending = e.position?.status === "pending";
+  pill.textContent = e.halted ? "■ KILL SWITCH" : dayHit ? "■ DAGLIMIET" : pending ? "◌ LIMIT-ORDER" : e.position ? "● IN POSITIE" : "● GEREED";
+  pill.style.color = e.halted || dayHit ? "var(--short)" : pending ? "var(--warn)" : e.position ? "var(--exec)" : "var(--long)";
   $("e-eq").textContent = usd(e.equity);
   const d = e.equity - e.capital; const de = $("e-delta");
   de.textContent = `${sgnUsd(d)} (${(d/e.capital*100).toFixed(2)}%) t.o.v. ${usd(e.capital,0)} start`; de.className = "delta " + (d >= 0 ? "up" : "down");
@@ -458,7 +486,16 @@ function renderExec(e, s){
   const p = e.position, box = $("e-pos");
   if (!p){ box.innerHTML = `<div class="empty">Geen open positie · wacht op een signaal van de Chart Agent</div>`; $("e-pos-age").textContent = ""; return; }
   const long = p.side === "long", price = e.price ?? p.entry_price;
-  const lo = Math.min(p.stop_loss, p.take_profit, price), hi = Math.max(p.stop_loss, p.take_profit, price), span = hi - lo || 1;
+  if (p.status === "pending"){
+    const left = Math.max(0, Math.round((p.entry_deadline - s.server_time) / 1000));
+    box.innerHTML = `<div class="pos"><div class="top"><span class="pill" style="color:var(--warn)">◌ ${long ? "BUY" : "SELL"} LIMIT ${num(p.amount, 4)} BTC</span>
+      <span class="mono muted">nog ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")} geldig</span></div>
+      <div class="kv"><span class="k">Limit-prijs</span><span class="v">${usd(p.entry_price, 1)}</span>
+      <span class="k">Huidige prijs</span><span class="v">${usd(price, 1)}</span>
+      <span class="k">Stop / Target</span><span class="v">${usd(p.stop_loss, 0)} / ${usd(p.take_profit, 0)}</span></div>
+      <div class="muted mono" style="font-size:10px;margin-top:8px">Post-only (maker, 0,02% fee). Niet gevuld = geannuleerd.</div></div>`;
+    $("e-pos-age").textContent = "geplaatst " + ago(p.entry_time, s.server_time); return; }
+  const lo = Math.min(p.stop_loss, p.initial_stop_loss, p.take_profit, price), hi = Math.max(p.stop_loss, p.initial_stop_loss, p.take_profit, price), span = hi - lo || 1;
   const at = v => long ? (v - lo)/span*100 : (hi - v)/span*100;   // links = verlies, rechts = winst
   const upnlCls = p.unrealized_pnl >= 0 ? "up" : "down";
   box.innerHTML = `<div class="pos">
@@ -467,10 +504,12 @@ function renderExec(e, s){
     <div class="lane"><div class="ln"></div>
       <div class="mk" style="left:${at(p.entry_price)}%;background:#a78bfa;box-shadow:0 0 8px #a78bfa;opacity:.8"></div>
       <div class="mk" style="left:calc(${at(price)}% - 1px)"></div>
-      <span class="tick" style="left:${Math.max(6, at(p.stop_loss))}%">SL ${usd(p.stop_loss,0)}${p.breakeven_done ? " (BE)" : ""}</span>
+      ${p.partial_level ? `<div class="mk" style="left:${at(p.partial_level)}%;background:#fbbf24;box-shadow:0 0 8px #fbbf24;height:12px;top:9px;opacity:${p.partial_done ? .4 : 1}"></div>` : ""}
+      <span class="tick" style="left:${Math.max(6, at(p.stop_loss))}%">${p.partial_done ? "TRAIL" : "SL"} ${usd(p.stop_loss,0)}${p.breakeven_done && !p.partial_done ? " (BE)" : ""}</span>
       <span class="tick" style="left:${Math.min(94, at(p.take_profit))}%">TP ${usd(p.take_profit,0)}</span></div>
     <div class="kv" style="margin-top:22px"><span class="k">Entry</span><span class="v">${usd(p.entry_price,1)}</span>
-      <span class="k">Risico</span><span class="v">${usd(p.risk_amount)}</span></div></div>`;
+      <span class="k">Risico</span><span class="v">${usd(p.risk_amount)}</span>
+      <span class="k">1e winstname</span><span class="v">${p.partial_done ? `✓ ${usd(p.partial_price,0)} (+${usd(p.partial_pnl)}) · rest ${num(p.remaining_amount,4)} BTC` : p.partial_level ? `bij ${usd(p.partial_level,0)}` : "uit"}</span></div></div>`;
   $("e-pos-age").textContent = "geopend " + ago(p.entry_time, s.server_time);
 }
 
@@ -482,6 +521,7 @@ function renderReview(s){
   $("r-ring").setAttribute("stroke-dasharray", `${(wr || 0) * 2*Math.PI*60} 400`);
   $("r-ring").style.opacity = wr ? 1 : 0;
   const pnl = $("r-pnl"); pnl.textContent = sgnUsd(st.total_pnl); pnl.className = "v " + ((st.total_pnl || 0) >= 0 ? "up" : "down");
+  $("r-fees").textContent = st.fees != null ? usd(st.fees) : "—"; $("r-canc").textContent = st.cancelled ?? 0;
   $("r-n").textContent = st.trades ?? 0; $("r-pf").textContent = st.profit_factor ?? "—"; $("r-avgr").textContent = st.avg_r == null ? "—" : signed(st.avg_r, 2);
   const changesCount = s.events?.counts?.changes ?? 0;
   $("r-pill").textContent = `${st.trades ?? 0} REVIEWS · ${changesCount} AANP.`;
@@ -501,14 +541,22 @@ function renderReview(s){
     const win = v.outcome === "win", R = v.pnl_r;
     el.innerHTML = `<div class="h"><span>#${v.trade_id} · ${esc((v.side||"").toUpperCase())} · ${esc(v.exit_reason||"")}</span>
         <span class="${win ? "up" : "down"}">${signed(R, 2)}R</span></div>
-      <div class="chips">${v.diagnoses.length ? v.diagnoses.map(d => `<span class="chip">${esc(lbl(d.code))}</span>`).join("") : `<span class="chip ok">geen fouten gevonden</span>`}</div>
+      <div class="chips">${v.diagnoses.length ? v.diagnoses.map(d => `<span class="chip" style="${d.status === "afwachten" ? "opacity:.55;border-style:dashed" : ""}" title="${d.status === "afwachten" ? "wacht tot het patroon vaker voorkomt" : "bijgestuurd"}">${esc(lbl(d.code))}${d.count ? ` ${d.count}/${d.needed}` : ""}</span>`).join("") : `<span class="chip ok">geen fouten gevonden</span>`}</div>
       <div class="more">MFE <b>${num(v.mfe_r,2)}R</b> · MAE <b>${num(v.mae_r,2)}R</b><br>
         ${v.diagnoses.map(d => `• ${esc(d.uitleg)}`).join("<br>")}
         ${v.adjustments.length ? "<br><b>Aanpassingen:</b> " + v.adjustments.map(a => `${esc(a.param)} ${num(a.old,2)}→${num(a.new,2)}`).join(", ") : ""}
+        ${v.news?.voor_entry ? `<br><b>Nieuws vóór entry:</b> ${v.news.voor_entry.bullish}▲ ${v.news.voor_entry.bearish}▼ (score ${signed(v.news.voor_entry.score, 2)})` : ""}
         ${v.claude ? `<br><b>Claude:</b> ${esc(v.claude)}` : ""}</div>`;
     el.addEventListener("click", () => { el.classList.toggle("open"); el.classList.contains("open") ? openReviews.add(v.id) : openReviews.delete(v.id); });
     list.appendChild(el); });
 
+  const news = s.news || [], nbox = $("r-news");
+  $("r-news-n").textContent = news.length ? `${news.filter(x => x.label === "bullish").length}▲ ${news.filter(x => x.label === "bearish").length}▼ · ${news[0].method}` : "";
+  nbox.innerHTML = news.length ? news.map(x => { const col = x.label === "bullish" ? "var(--long)" : x.label === "bearish" ? "var(--short)" : "var(--muted)";
+    return `<div class="chg" style="grid-template-columns:auto 1fr"><span style="color:${col};font-weight:700">${x.label === "bullish" ? "▲" : x.label === "bearish" ? "▼" : "•"}</span>
+      <span style="font-family:var(--sans);font-size:11.5px;line-height:1.35">${esc(x.title)}</span>
+      <span class="r">${esc(x.source)} · ${ago(x.ts, s.server_time)} · ${signed(x.score, 2)}</span></div>`; }).join("")
+    : `<div class="empty">Nog geen nieuws opgehaald</div>`;
   const ch = r.changes || [], cbox = $("r-changes");
   $("r-chg-n").textContent = ch.length ? `laatste ${ch.length}` : "";
   cbox.innerHTML = ch.length ? ch.map(c => `<div class="chg"><span>${esc(c.param)}</span>
