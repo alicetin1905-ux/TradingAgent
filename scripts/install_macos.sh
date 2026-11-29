@@ -82,8 +82,23 @@ cat > "$PLIST" <<PL
 </dict>
 </plist>
 PL
-launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
-launchctl bootstrap "gui/$(id -u)" "$PLIST" 2>/dev/null || launchctl load "$PLIST"
+DOMAIN="gui/$(id -u)"
+launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null || true
+# bootout stopt de oude bot op de achtergrond: wachten tot hij echt weg is, anders faalt
+# de nieuwe start met "Load failed: 5: Input/output error"
+for _ in $(seq 1 20); do
+  launchctl print "$DOMAIN/$LABEL" >/dev/null 2>&1 || break
+  sleep 1
+done
+STARTED=0
+for attempt in 1 2 3 4 5; do
+  if launchctl bootstrap "$DOMAIN" "$PLIST" 2>/dev/null; then STARTED=1; break; fi
+  if launchctl print "$DOMAIN/$LABEL" >/dev/null 2>&1; then   # stond toch nog geladen: herstarten
+    launchctl kickstart -k "$DOMAIN/$LABEL" 2>/dev/null && { STARTED=1; break; }
+  fi
+  sleep 3
+done
+[ "$STARTED" = 1 ] || launchctl load "$PLIST" 2>/dev/null || true
 sleep 5
 if launchctl list | grep -q "$LABEL"; then
   echo ""
