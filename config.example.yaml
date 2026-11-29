@@ -11,7 +11,7 @@ exchange:
 schedule:
   loop_seconds: 60
   min_trades_per_day: 1
-  max_trades_per_day: 3
+  max_trades_per_day: 5
   cooldown_minutes: 60
   force_after_hour_utc: 18     # nog geen trade? soepelere drempel (halve positiegrootte)
   last_call_hour_utc: 21       # laatste kans, maar nooit tegen de 4h/1D trend in

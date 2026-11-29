@@ -71,7 +71,7 @@ Open daarna **http://localhost:8050**. Je ziet drie verbonden tegels die elke 4 
   - de huidige beslissing met de reden.
 - **Execution Agent**:
   - de equity met een curve, het risico van de volgende trade, het dagverlies tegenover de limiet van $150, en de drawdown tegenover de kill switch;
-  - het aantal trades vandaag (1–3);
+  - het aantal trades vandaag (1–5);
   - de open positie met live PnL en een balk van SL naar TP.
 - **Review Agent**:
   - winrate, PnL, profit factor en gemiddelde R;
@@ -224,9 +224,9 @@ Naast de grafieken kijkt de Chart Agent naar drie futures-signalen. OKX levert d
 - **Backtest:** historisch nieuws is via RSS niet beschikbaar, dus in backtests telt nieuws niet mee.
 - Koppen zijn externe tekst. De bot gebruikt ze alleen als data, nooit als instructie.
 
-## Het dagquotum (minimaal 1, maximaal 3 trades)
+## Het dagquotum (minimaal 1, maximaal 5 trades)
 
-- Maximaal 3 entries per UTC-dag, minimaal 60 minuten tussen entries en nooit twee posities tegelijk.
+- Maximaal 5 entries per UTC-dag, minimaal 60 minuten tussen entries en nooit twee posities tegelijk.
 - Tot 18:00 UTC handelt de Chart Agent alleen bij een sterk signaal (`entry_threshold`).
 - Is er om **18:00 UTC** nog geen trade, dan zakt de drempel naar `fallback_threshold` en vervallen het agreement- en ADX-filter. De positie is dan **half zo groot**.
 - Vanaf **21:00 UTC** ("last call") is de richting van de confluence genoeg. De bot handelt dan nog steeds **nooit tegen de 4h/1D-trend in** en stapt niet in bij extreme volatiliteit.
