@@ -14,7 +14,7 @@ from .strategy_params import StrategyParams
 
 
 def build(cfg: Config, market: MarketData | None = None, storage: Storage | None = None,
-          params: StrategyParams | None = None, use_llm: bool = True) -> Orchestrator:
+          params: StrategyParams | None = None, use_llm: bool = True, live_news: bool = True) -> Orchestrator:
     storage = storage or Storage(cfg.db_path)
     params = params or StrategyParams.load(cfg.params_path)
     exchange = None
@@ -29,5 +29,12 @@ def build(cfg: Config, market: MarketData | None = None, storage: Storage | None
     chart = ChartAgent(params)
     execution = ExecutionAgent(cfg.risk, broker, storage, cfg.exchange.mode, delay)
     review = ReviewAgent(params, cfg.params_path, market, storage, lookahead_ms=delay,
-                         llm=make_llm(cfg.llm) if use_llm else None)
-    return Orchestrator(cfg, market, storage, chart, execution, review)
+                         min_occurrences=cfg.review.min_occurrences, window=cfg.review.window,
+                         learning=cfg.review.learning, llm=make_llm(cfg.llm) if use_llm else None)
+    orch = Orchestrator(cfg, market, storage, chart, execution, review)
+    if live_news and cfg.news.enabled:
+        from .news import NewsService
+
+        orch.news = NewsService(cfg.news, storage, cfg.llm if use_llm else None)
+        review.news = orch.news
+    return orch

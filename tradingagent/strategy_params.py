@@ -30,6 +30,9 @@ BOUNDS: dict[str, tuple[float, float]] = {
     "max_entry_atr_pct_5m": (0.15, 1.5),
     "min_adx_1h": (0.0, 30.0),
     "overextended_rsi": (65.0, 85.0),
+    "w_futures": (0.0, 0.40),
+    "funding_extreme": (0.0001, 0.0010),
+    "w_news": (0.0, 0.30),
 }
 TF_WEIGHT_BOUNDS = (0.02, 0.40)
 
@@ -69,10 +72,13 @@ class StrategyParams:
     require_htf_alignment: bool = True  # niet tegen de 4h+1d trend in traden
     sl_atr_mult: float = 1.8            # SL afstand = mult * ATR(15m), minstens voorbij swing
     reward_risk: float = 2.0            # TP = entry +/- reward_risk * risico
-    breakeven_at_r: float = 1.2         # SL naar break-even bij +X R
+    breakeven_at_r: float = 1.0         # bij +X R: eerste winstname, SL naar break-even, daarna trailing
     max_entry_atr_pct_5m: float = 0.60  # niet instappen als ATR(5m) in % hoger is (chaos)
     min_adx_1h: float = 12.0            # minimale trendsterkte op 1h
     overextended_rsi: float = 75.0      # RSI(15m/1h) voorbij dit niveau in trade-richting = te laat
+    w_futures: float = 0.05             # aandeel van funding/OI/long-short in de confluence (start klein)
+    funding_extreme: float = 0.0003     # funding (per 8u) die als 'overvol' telt (0,03%)
+    w_news: float = 0.05                # aandeel van het nieuws-sentiment in de confluence (start klein)
     version: int = 1
 
     # ------------------------------------------------------------------ io

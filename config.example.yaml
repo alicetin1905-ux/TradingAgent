@@ -5,6 +5,7 @@ exchange:
   symbol: BTC/USDT:USDT    # BTC perpetual future (USDT-margined)
   mode: paper              # paper -> testnet -> live  (in deze volgorde testen!)
   candles_per_timeframe: 300
+  use_futures_data: true   # funding rate, open interest en long/short-verhouding meewegen
 
 schedule:
   loop_seconds: 60
@@ -28,9 +29,15 @@ risk:                          # parameters van de Execution Agent (worden NIET 
   min_reward_risk: 1.2
   max_sl_distance_pct: 3.0
   min_sl_distance_pct: 0.15
-  taker_fee_pct: 0.05
+  taker_fee_pct: 0.05           # market-orders (stop-loss)
+  maker_fee_pct: 0.02           # limit-orders (entry, winstnames)
   slippage_pct: 0.02
-  max_hold_hours: 12
+  order_type: limit             # limit (post-only, maker) of market
+  entry_timeout_minutes: 5      # limit-order niet gevuld na 5 min -> annuleren
+  partial_tp_fraction: 0.5      # helft eruit bij +1R, stop naar break-even, rest trailing (0 = uit)
+  trail_r: 1.0                  # meeschuivende stop op 1R van de beste prijs
+  max_hold_hours: 24            # zolang de eerste winstname niet gehaald is
+  runner_max_hold_hours: 72     # harde limiet voor het restant
   margin_mode: isolated
 
 llm:

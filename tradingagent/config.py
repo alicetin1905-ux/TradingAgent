@@ -26,6 +26,8 @@ class ExchangeConfig:
     # "live"   = ECHT GELD
     mode: str = "paper"
     candles_per_timeframe: int = 300
+    # Funding rate, open interest en long/short-verhouding meenemen in de analyse
+    use_futures_data: bool = True
 
 
 @dataclass
@@ -68,10 +70,45 @@ class RiskConfig:
     min_reward_risk: float = 1.2         # signalen met slechtere R:R worden geweigerd
     max_sl_distance_pct: float = 3.0     # SL verder dan dit % van entry -> weigeren
     min_sl_distance_pct: float = 0.15    # SL te dichtbij (ruis/fees) -> weigeren
-    taker_fee_pct: float = 0.05
-    slippage_pct: float = 0.02           # paper/backtest aanname
-    max_hold_hours: float = 12.0         # positie sluiten na zoveel uur
+    taker_fee_pct: float = 0.05          # market-orders (stop-loss, noodsluiting)
+    maker_fee_pct: float = 0.02          # limit-orders (entry, take-profits)
+    slippage_pct: float = 0.02           # paper/backtest aanname, alleen bij market-orders
+    # Entry als post-only limit-order (maker). Niet gevuld binnen de timeout -> geannuleerd.
+    order_type: str = "limit"            # limit / market
+    entry_timeout_minutes: int = 5
+    # Gedeeltelijke winstname: bij +breakeven_at_r (Chart Agent-parameter) gaat deze fractie
+    # eruit, de stop gaat naar break-even en de rest loopt met een meeschuivende stop.
+    partial_tp_fraction: float = 0.5     # 0 = uit
+    trail_r: float = 1.0                 # afstand van de meeschuivende stop, in R
+    max_hold_hours: float = 24.0         # sluiten na zoveel uur als de eerste winstname niet gehaald is
+    runner_max_hold_hours: float = 72.0  # harde limiet voor het restant na de eerste winstname
     margin_mode: str = "isolated"
+
+
+def _default_feeds() -> dict[str, str]:
+    return {
+        "CoinDesk": "https://www.coindesk.com/arc/outboundfeeds/rss/",
+        "Cointelegraph": "https://cointelegraph.com/rss",
+        "Decrypt": "https://decrypt.co/feed",
+        "The Block": "https://www.theblock.co/rss.xml",
+        "Bitcoin Magazine": "https://bitcoinmagazine.com/feed",
+    }
+
+
+@dataclass
+class NewsConfig:
+    enabled: bool = True
+    feeds: dict = field(default_factory=_default_feeds)
+    refresh_minutes: int = 10
+    lookback_hours: float = 6.0          # Chart Agent: nieuws van de laatste 6 uur telt mee
+    use_claude: bool = True              # koppen laten labelen door Claude (als llm.enabled aan staat)
+
+
+@dataclass
+class ReviewConfig:
+    learning: bool = True        # false = Review Agent analyseert wel, maar past niets aan
+    min_occurrences: int = 3     # diagnose moet zo vaak voorkomen ...
+    window: int = 10             # ... in de laatste zoveel trades voordat er bijgestuurd wordt
 
 
 @dataclass
@@ -86,6 +123,8 @@ class Config:
     exchange: ExchangeConfig = field(default_factory=ExchangeConfig)
     schedule: ScheduleConfig = field(default_factory=ScheduleConfig)
     risk: RiskConfig = field(default_factory=RiskConfig)
+    review: ReviewConfig = field(default_factory=ReviewConfig)
+    news: NewsConfig = field(default_factory=NewsConfig)
     llm: LLMConfig = field(default_factory=LLMConfig)
     data_dir: str = "data"
 
@@ -110,7 +149,7 @@ def _merge(dc: Any, data: dict) -> None:
         if is_dataclass(current):
             _merge(current, value)
         else:
-            setattr(dc, key, type(current)(value) if current is not None else value)
+            setattr(dc, key, value if isinstance(current, dict) else (type(current)(value) if current is not None else value))
 
 
 def load_config(path: str | os.PathLike | None = None) -> Config:
@@ -121,6 +160,10 @@ def load_config(path: str | os.PathLike | None = None) -> Config:
             _merge(cfg, yaml.safe_load(fh) or {})
     if cfg.exchange.mode not in ("paper", "testnet", "live"):
         raise ValueError("exchange.mode moet paper, testnet of live zijn")
+    if cfg.risk.order_type not in ("limit", "market"):
+        raise ValueError("risk.order_type moet limit of market zijn")
+    if not 0 <= cfg.risk.partial_tp_fraction < 1:
+        raise ValueError("risk.partial_tp_fraction moet tussen 0 en 1 liggen")
     s = cfg.schedule
     if not 1 <= s.min_trades_per_day <= s.max_trades_per_day:
         raise ValueError("min_trades_per_day moet >= 1 en <= max_trades_per_day zijn")

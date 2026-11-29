@@ -44,7 +44,7 @@ def build_state(cfg: Config, db_path: Path) -> dict:
     try:
         closed = [dict(r) for r in conn.execute(
             "SELECT id, side, entry_time, entry_price, exit_time, exit_price, exit_reason, pnl, pnl_r, "
-            "signal_id FROM trades WHERE status = 'closed' ORDER BY id").fetchall()]
+            "signal_id, partial_done, fees FROM trades WHERE status = 'closed' ORDER BY id").fetchall()]
         equity, curve = cfg.risk.capital_usd, [[None, cfg.risk.capital_usd]]
         for t in closed:
             equity += t["pnl"] or 0
@@ -54,6 +54,8 @@ def build_state(cfg: Config, db_path: Path) -> dict:
         gross_loss = -sum(t["pnl"] for t in closed if (t["pnl"] or 0) <= 0)
         stats = {
             "trades": len(closed),
+            "fees": round(sum(t["fees"] or 0 for t in closed), 2),
+            "cancelled": _scalar(conn, "SELECT COUNT(*) FROM trades WHERE status = 'cancelled'"),
             "winrate": round(len(wins) / len(closed), 3) if closed else None,
             "total_pnl": round(sum(t["pnl"] or 0 for t in closed), 2),
             "avg_r": round(sum(t["pnl_r"] or 0 for t in closed) / len(closed), 3) if closed else None,
@@ -63,17 +65,28 @@ def build_state(cfg: Config, db_path: Path) -> dict:
         for r in conn.execute("SELECT r.*, t.side, t.pnl, t.pnl_r, t.exit_reason FROM reviews r "
                               "LEFT JOIN trades t ON t.id = r.trade_id ORDER BY r.id DESC LIMIT 12"):
             d = dict(r)
-            d["diagnoses"] = [{"code": x["code"], "uitleg": x["uitleg"]} for x in json.loads(d["diagnoses"] or "[]")]
+            d["diagnoses"] = [{"code": x["code"], "uitleg": x["uitleg"], "count": x.get("count"),
+                               "needed": x.get("needed"), "status": x.get("status")}
+                              for x in json.loads(d["diagnoses"] or "[]")]
             d["adjustments"] = [a for a in json.loads(d["adjustments"] or "[]")
                                 if a.get("reason") not in ("decay_naar_standaard", "tf_accuracy")]
+            nw = d.pop("news", None)
+            d["news"] = json.loads(nw) if nw else None
             llm = d.pop("llm_analysis", None)
             d["claude"] = json.loads(llm).get("samenvatting") if llm else None
             reviews.append(d)
         changes = [dict(r) for r in conn.execute(
-            "SELECT * FROM param_changes WHERE reason NOT IN ('decay_naar_standaard', 'tf_accuracy') "
+            "SELECT * FROM param_changes WHERE reason NOT IN ('decay_naar_standaard', 'tf_accuracy', 'futures_accuracy', "
+            "'nieuws_nauwkeurigheid') "
             "ORDER BY id DESC LIMIT 25")]
         signals = [dict(r) for r in conn.execute(
             "SELECT id, ts, direction, confluence, forced, action, reason FROM signals ORDER BY id DESC LIMIT 10")]
+        news = []
+        try:
+            news = [dict(r) for r in conn.execute(
+                "SELECT ts, source, title, url, label, score, method FROM news ORDER BY ts DESC LIMIT 25")]
+        except sqlite3.OperationalError:   # oude database zonder nieuws-tabel
+            pass
         events = {
             "signal": _scalar(conn, "SELECT MAX(ts) FROM signals"),
             "open": _scalar(conn, "SELECT MAX(entry_time) FROM trades"),
@@ -102,6 +115,7 @@ def build_state(cfg: Config, db_path: Path) -> dict:
             "trades": closed[-40:][::-1],
             "signals": signals,
             "equity_curve": curve[-200:],
+            "news": news,
             "events": events,
         }
     finally:

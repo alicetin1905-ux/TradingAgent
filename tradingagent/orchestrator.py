@@ -32,6 +32,7 @@ class Orchestrator:
         self.review = review
         self._last_status = None
         self.publish = False      # live: status voor het dashboard wegschrijven
+        self.news = None          # NewsService (alleen live; historisch nieuws bestaat niet via RSS)
         self._last_sig = None
 
     def quota_state(self, now_ms: int) -> dict:
@@ -62,7 +63,8 @@ class Orchestrator:
         """Schrijft de actuele toestand van de drie agents weg voor het dashboard."""
         price = self.market.last_price(now_ms)
         if sig is None:   # Chart Agent blijft ook analyseren als er een positie open staat
-            sig = self.chart.analyze(self.market.frames(now_ms), now_ms, price)
+            sig = self.chart.analyze(self.market.frames(now_ms), now_ms, price, futures=self._futures(now_ms),
+                                     news=self._news(now_ms))
         snap = sig.snapshot
         self.storage.set_kv("chart_state", {
             "ts": now_ms, "price": price, "direction": sig.direction, "confluence": sig.confluence,
@@ -70,11 +72,31 @@ class Orchestrator:
             "forced": sig.forced, "entry": sig.entry, "stop_loss": sig.stop_loss, "take_profit": sig.take_profit,
             "threshold": snap.get("threshold"), "timeframes": snap.get("timeframes", {}),
             "weights": self.chart.params.tf_weights, "params_version": self.chart.params.version,
-            "min_agreement": self.chart.params.min_agreement,
+            "min_agreement": self.chart.params.min_agreement, "futures": snap.get("futures"),
+            "w_futures": self.chart.params.w_futures, "news": self._news(now_ms), "w_news": self.chart.params.w_news,
         })
         self.storage.set_kv("execution_state", self.execution.state(now_ms, price))
         self.storage.set_kv("quota_state", self.quota_state(now_ms))
         self.storage.set_kv("heartbeat", now_ms)
+
+    def _news(self, now_ms: int) -> dict | None:
+        if self.news is None:
+            return None
+        try:
+            self.news.refresh(now_ms)
+            return self.news.sentiment(now_ms)
+        except Exception as e:
+            log.warning("nieuws niet beschikbaar: %s", e)
+            return None
+
+    def _futures(self, now_ms: int) -> dict | None:
+        if not self.cfg.exchange.use_futures_data:
+            return None
+        try:
+            return self.market.futures(now_ms)
+        except Exception as e:
+            log.warning("futures-data niet beschikbaar: %s", e)
+            return None
 
     def _step(self, now_ms: int) -> dict:
         result: dict = {"ts": now_ms}
@@ -97,7 +119,7 @@ class Orchestrator:
         p = self.chart.params
         sig = self.chart.analyze(frames, now_ms, price,
                                  threshold=p.fallback_threshold if forced else None, relaxed=forced,
-                                 last_call=q["last_call"])
+                                 last_call=q["last_call"], futures=self._futures(now_ms), news=self._news(now_ms))
         sig.forced = forced
         self._last_sig = sig
         result["signal"] = {"direction": sig.direction, "confluence": sig.confluence,
@@ -112,7 +134,9 @@ class Orchestrator:
         ok, reason, _ = self.execution.evaluate(sig, now_ms, 0.5 if forced else 1.0)
         sig_id = self.storage.add_signal(sig.to_dict(), "executed" if ok else "rejected", reason)
         if ok:
-            trade = self.execution.execute(sig, sig_id, now_ms, risk_factor=0.5 if forced else 1.0)
+            # last call: market-order zodat het dagminimum niet strandt op een ongevulde limit-order
+            trade = self.execution.execute(sig, sig_id, now_ms, risk_factor=0.5 if forced else 1.0,
+                                           force_market=q["last_call"])
             result["opened"] = trade["id"] if trade else None
         else:
             log.info("Signaal geweigerd door Execution Agent: %s", reason)

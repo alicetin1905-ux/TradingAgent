@@ -77,17 +77,20 @@ def cmd_run(cfg, args):
 
 def cmd_backtest(cfg, args):
     from .backtest import run_backtest
-    from .market import download_history, make_exchange
+    from .market import download_history, fetch_futures_history, make_exchange
 
     end = int(time.time() * 1000) - 60_000
     end -= end % 60_000
     start = end - args.days * 86_400_000
     logging.getLogger("tradingagent").setLevel(logging.WARNING)
     print(f"Historie downloaden ({args.days} dagen, alle 8 timeframes)...")
-    data = download_history(make_exchange(cfg.exchange), cfg.exchange.symbol, start, end)
+    ex = make_exchange(cfg.exchange)
+    data = download_history(ex, cfg.exchange.symbol, start, end)
+    fut = fetch_futures_history(ex, cfg.exchange.symbol, start - 7 * 86_400_000, end) \
+        if cfg.exchange.use_futures_data else None
     print("Backtest draaien...")
     res = run_backtest(cfg, data, start, end, step_minutes=args.step, learn=not args.no_learn,
-                       storage_path=args.save)
+                       storage_path=args.save, futures=fut)
     print(json.dumps(res["stats"], indent=2))
     print("\nTrades per dag:", res["trades_per_day"])
     for t in res["trades"]:
