@@ -46,5 +46,5 @@ def build(cfg: Config, market: MarketData | None = None, storage: Storage | None
     if live_news and cfg.macro.enabled:
         from .macro import MacroCalendar
 
-        orch.macro = MacroCalendar(cfg.macro)
+        orch.macro = MacroCalendar(cfg.macro, storage)
     return orch

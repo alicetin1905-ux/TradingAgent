@@ -642,3 +642,20 @@ def test_review_notes_trade_against_outlook(tmp_path):
     res = ra.review(st.get_trade(tid), market.clock_ms)
     assert res["metrics"]["visie"]["trade"] == "tegen"
     assert "tegen_visie" in [d["code"] for d in res["diagnoses"]]
+
+
+def test_macro_calendar_cache_and_retry(tmp_path, monkeypatch):
+    from tradingagent.config import MacroConfig
+    from tradingagent.macro import MacroCalendar
+    st = Storage(":memory:")
+    ev = [{"ts": T0 + 3_600_000, "title": "CPI m/m", "country": "USD", "impact": "High"}]
+    st.set_kv("macro_events", {"fetched": T0, "events": ev})
+    m = MacroCalendar(MacroConfig(), st)                       # herstart: cache wordt hergebruikt
+    assert m.events == ev
+    def boom(*a, **k):
+        raise OSError("HTTP Error 429")
+    monkeypatch.setattr("urllib.request.urlopen", boom)
+    later = T0 + 7 * 3_600_000
+    m.refresh(later)                                           # mislukt: events blijven, retry over 30 min
+    assert m.events == ev
+    assert later - m._last == int(6 * 3_600_000) - MacroCalendar.RETRY_MS

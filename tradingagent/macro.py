@@ -43,22 +43,33 @@ def _rel(minutes: float) -> str:
 
 
 class MacroCalendar:
-    def __init__(self, cfg: MacroConfig):
+    RETRY_MS = 30 * 60_000      # na een mislukte poging over 30 min opnieuw (niet pas na 6 uur)
+
+    def __init__(self, cfg: MacroConfig, storage=None):
         self.cfg = cfg
+        self.storage = storage
         self.events: list[dict] = []
         self._last = 0
+        cached = storage.get_kv("macro_events") if storage is not None else None
+        if cached:     # na een herstart de laatst opgehaalde kalender hergebruiken
+            self.events, self._last = cached.get("events", []), int(cached.get("fetched", 0))
 
     def refresh(self, now_ms: int) -> None:
         if now_ms - self._last < self.cfg.refresh_hours * 3_600_000:
             return
-        self._last = now_ms
         try:
             req = urllib.request.Request(self.cfg.url, headers={"User-Agent": "Mozilla/5.0 (compatible; TradingAgent/1.0)"})
             with urllib.request.urlopen(req, timeout=15, context=_ctx()) as r:
                 self.events = parse_events(r.read(2_000_000), self.cfg.countries, self.cfg.impacts)
+            self._last = now_ms
+            if self.storage is not None:
+                self.storage.set_kv("macro_events", {"fetched": now_ms, "events": self.events})
             log.info("Macro-kalender: %d belangrijke events deze week", len(self.events))
         except Exception as e:
-            log.warning("macro-kalender niet beschikbaar: %s", e)
+            # eerder opgehaalde events blijven gelden; over 30 min opnieuw proberen
+            self._last = now_ms - int(self.cfg.refresh_hours * 3_600_000) + self.RETRY_MS
+            log.warning("macro-kalender niet beschikbaar (%s) - %d bekende events blijven gelden, "
+                        "nieuwe poging over 30 min", e, len(self.events))
 
     def blackout(self, now_ms: int) -> dict | None:
         for e in self.events:
