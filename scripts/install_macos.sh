@@ -10,17 +10,32 @@
 #                                                   # (trading.db + strategy_params.json in die map)
 # Stoppen:      ./scripts/install_macos.sh --stop
 # Verwijderen:  ./scripts/install_macos.sh --uninstall
+#
+# ETH-bot (dezelfde drie agents voor ETH futures, eigen config/database/dashboard op poort 8051):
+#   ./scripts/install_macos.sh --eth            (en --eth --stop / --eth --uninstall)
 set -euo pipefail
 
-LABEL="com.tradingagent.bot"
+INSTANCE="btc"
+ARGS=()
+for a in "$@"; do
+  if [[ "$a" == "--eth" ]]; then INSTANCE="eth"; else ARGS+=("$a"); fi
+done
+set -- "${ARGS[@]+"${ARGS[@]}"}"
+if [[ "$INSTANCE" == "eth" ]]; then
+  LABEL="com.tradingagent.eth"; CONFIG="config-eth.yaml"; EXAMPLE="config-eth.example.yaml"
+  DATA="data-eth"; PORT=8051; NAME="ETH-bot"
+else
+  LABEL="com.tradingagent.bot"; CONFIG="config.yaml"; EXAMPLE="config.example.yaml"
+  DATA="data"; PORT=8050; NAME="Bot"
+fi
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$REPO"
 
 if [[ "${1:-}" == "--stop" || "${1:-}" == "--uninstall" ]]; then
   launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || launchctl unload "$PLIST" 2>/dev/null || true
-  echo "Bot gestopt."
-  if [[ "$1" == "--uninstall" ]]; then rm -f "$PLIST"; echo "Dienst verwijderd (data/ blijft bewaard)."; fi
+  echo "$NAME gestopt."
+  if [[ "$1" == "--uninstall" ]]; then rm -f "$PLIST"; echo "Dienst verwijderd ($DATA/ blijft bewaard)."; fi
   exit 0
 fi
 
@@ -44,14 +59,14 @@ echo "Python: $PY ($("$PY" --version))"
 echo "Pakketten geïnstalleerd."
 
 # 3. Config en data
-[[ -f config.yaml ]] || cp config.example.yaml config.yaml
-mkdir -p data
+[[ -f "$CONFIG" ]] || cp "$EXAMPLE" "$CONFIG"
+mkdir -p "$DATA"
 if [[ -n "${1:-}" ]]; then
   SRC="${1/#\~/$HOME}"
   for f in trading.db strategy_params.json; do
     if [[ -f "$SRC/$f" ]]; then
-      [[ -f "data/$f" ]] && cp "data/$f" "data/$f.bak.$(date +%s)"
-      cp "$SRC/$f" "data/$f"; echo "Overgenomen: $f"
+      [[ -f "$DATA/$f" ]] && cp "$DATA/$f" "$DATA/$f.bak.$(date +%s)"
+      cp "$SRC/$f" "$DATA/$f"; echo "Overgenomen: $f"
     fi
   done
 fi
@@ -72,13 +87,15 @@ cat > "$PLIST" <<PL
   <array>
     <string>/usr/bin/caffeinate</string><string>-s</string>
     <string>$REPO/.venv/bin/python</string><string>-m</string><string>tradingagent</string>
-    <string>run</string><string>--dashboard</string><string>--logfile</string><string>$REPO/data/bot.log</string>
+    <string>--config</string><string>$REPO/$CONFIG</string>
+    <string>run</string><string>--dashboard</string><string>--port</string><string>$PORT</string>
+    <string>--logfile</string><string>$REPO/$DATA/bot.log</string>
   </array>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
   <key>ThrottleInterval</key><integer>30</integer>
-  <key>StandardOutPath</key><string>$REPO/data/launchd.out</string>
-  <key>StandardErrorPath</key><string>$REPO/data/launchd.err</string>
+  <key>StandardOutPath</key><string>$REPO/$DATA/launchd.out</string>
+  <key>StandardErrorPath</key><string>$REPO/$DATA/launchd.err</string>
 </dict>
 </plist>
 PL
@@ -102,10 +119,10 @@ done
 sleep 5
 if launchctl list | grep -q "$LABEL"; then
   echo ""
-  echo "✅ Bot draait als achtergronddienst (paper-modus, zie config.yaml)."
-  echo "   Dashboard:  http://localhost:8050"
-  echo "   Logboek:    tail -f $REPO/data/bot.log"
-  echo "   Stoppen:    ./scripts/install_macos.sh --stop"
+  echo "✅ $NAME draait als achtergronddienst (modus: zie $CONFIG)."
+  echo "   Dashboard:  http://localhost:$PORT"
+  echo "   Logboek:    tail -f $REPO/$DATA/bot.log"
+  echo "   Stoppen:    ./scripts/install_macos.sh $([[ $INSTANCE == eth ]] && echo '--eth ')--stop"
 else
-  echo "⚠️  De dienst lijkt niet te draaien. Kijk in data/launchd.err"
+  echo "⚠️  De dienst lijkt niet te draaien. Kijk in $DATA/launchd.err"
 fi

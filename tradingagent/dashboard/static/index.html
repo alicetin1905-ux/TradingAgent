@@ -197,6 +197,10 @@ header{position:relative;z-index:2;display:flex;align-items:center;gap:20px;flex
   text-decoration:none;color:var(--chart);padding:8px 13px;border-radius:9px;border:1px solid rgba(34,211,238,.45);
   background:rgba(34,211,238,.08);box-shadow:0 0 18px -6px var(--chart)}
 .tvbtn:hover{background:rgba(34,211,238,.16)}
+.assets{display:inline-flex;gap:3px;padding:3px;border-radius:9px;background:rgba(255,255,255,.03);border:1px solid rgba(255,255,255,.08)}
+.assets a{font-family:var(--mono);font-size:11px;font-weight:700;letter-spacing:.1em;padding:5px 10px;border-radius:6px;color:var(--muted);text-decoration:none}
+.assets a:hover{color:var(--text)}
+.assets a.on{color:#04060c;background:var(--chart)}
 .tabs{display:inline-flex;gap:4px}
 .tabs button{font-family:var(--mono);font-size:9.5px;letter-spacing:.12em;padding:3px 9px;border-radius:6px;cursor:pointer;
   color:var(--muted);background:rgba(255,255,255,.03);border:1px solid rgba(255,255,255,.08)}
@@ -301,13 +305,14 @@ body.focus .list{max-height:none!important}
 <header>
   <div class="logo">
     <svg width="30" height="30" viewBox="0 0 30 30" fill="none"><path d="M15 2l11.3 6.5v13L15 28 3.7 21.5v-13z" stroke="#22d3ee" stroke-width="1.6"/><path d="M15 8l6 3.5v7L15 22l-6-3.5v-7z" fill="rgba(34,211,238,.25)" stroke="#a78bfa" stroke-width="1.2"/><circle cx="15" cy="15" r="2.2" fill="#f472b6"/></svg>
-    <div>AGENT COMMAND CENTER<small id="h-sub">BTC PERPETUAL</small></div>
+    <div>AGENT COMMAND CENTER<small id="h-sub">PERPETUAL</small></div>
   </div>
   <span class="badge" id="h-mode" style="color:var(--warn)">—</span>
+  <nav class="assets" id="h-assets"></nav>
   <div class="spacer"></div>
-  <a class="tvbtn" href="#tvsec" id="tvbtn" title="TradingView-achtige BTC-grafiek met de aantekeningen van de Chart Agent">
-    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 19V5M4 19h16"/><path d="M8 15V9M12 17V7M16 13V8M20 11V6"/></svg>BTC Chart</a>
-  <div class="hstat"><span class="k">BTC prijs</span><span class="v" id="h-price">—</span></div>
+  <a class="tvbtn" href="#tvsec" id="tvbtn" title="TradingView-achtige grafiek met de aantekeningen van de Chart Agent">
+    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 19V5M4 19h16"/><path d="M8 15V9M12 17V7M16 13V8M20 11V6"/></svg><span class="base">BTC</span> Chart</a>
+  <div class="hstat"><span class="k"><span class="base">BTC</span> prijs</span><span class="v" id="h-price">—</span></div>
   <div class="hstat"><span class="k">Equity</span><span class="v" id="h-eq">—</span></div>
   <div class="hstat"><span class="k" id="h-tzl">Tijd</span><span class="v" id="h-clock">—</span></div>
   <div class="live"><span class="dot" id="h-dot"></span><span id="h-live">VERBINDEN…</span></div>
@@ -472,8 +477,8 @@ body.focus .list{max-height:none!important}
   </section>
 </main>
 <section id="tvsec">
-  <div class="tvhead"><span>BTC-chart · live · aantekeningen Chart Agent</span><a href="chart.html" target="_blank" rel="noopener">volledig scherm ↗</a></div>
-  <iframe id="tv" src="chart.html?embed=1" title="BTC-chart" loading="lazy"></iframe>
+  <div class="tvhead"><span><span class="base">BTC</span>-chart · live · aantekeningen Chart Agent</span><a id="tv-full" href="chart.html" target="_blank" rel="noopener">volledig scherm ↗</a></div>
+  <iframe id="tv" title="Live chart" loading="lazy"></iframe>
 </section>
 <div id="tip"></div>
 
@@ -483,10 +488,29 @@ const $ = id => document.getElementById(id);
 const TFS = ["1m","5m","15m","30m","1h","4h","1d","1w"];
 // Op GitHub Pages (eigenaar.github.io/Repo/) is er geen server: de bot pusht state.json naar
 // een aparte branch en deze pagina leest die via de GitHub API (max 60 verzoeken/uur per IP).
+// welke munt: ?asset=eth (GitHub Pages) of de poort (lokaal: BTC 8050, ETH 8051)
+const ASSET_PORTS = {btc: "8050", eth: "8051"};
+const ASSET = ((new URLSearchParams(location.search).get("asset")) ||
+  Object.keys(ASSET_PORTS).find(k => ASSET_PORTS[k] === location.port) || "btc").toLowerCase();
+let BASE = ASSET.toUpperCase();
 const PAGES = location.hostname.endsWith(".github.io") ? {
   owner: location.hostname.split(".")[0],
   repo: location.pathname.split("/").filter(Boolean)[0] || location.hostname,
-  branch: "dashboard-data" } : null;
+  branch: ASSET === "btc" ? "dashboard-data" : `dashboard-data-${ASSET}` } : null;
+function assetLink(a){
+  if (PAGES) return location.pathname + (a === "btc" ? "" : `?asset=${a}`);
+  return `${location.protocol}//${location.hostname}:${ASSET_PORTS[a]}/`;
+}
+function setBase(b){
+  BASE = b; document.querySelectorAll(".base").forEach(el => el.textContent = b);
+  document.title = `${b} · Agent Command Center`;
+}
+(function initAsset(){
+  $("h-assets").innerHTML = Object.keys(ASSET_PORTS).map(a => `<a href="${assetLink(a)}" class="${a === ASSET ? "on" : ""}">${a.toUpperCase()}</a>`).join("");
+  const q = `embed=1&asset=${ASSET}`;
+  $("tv").src = `chart.html?${q}`; $("tv-full").href = `chart.html?asset=${ASSET}`;
+  setBase(BASE);
+})();
 const POLL_MS = PAGES ? 90000 : 4000;
 const STALE = PAGES ? [480, 900] : [150, 600];   // seconden: vertraagd / offline
 let prev = null, lastState = null;
@@ -534,6 +558,7 @@ function renderHeader(s){
   const m = s.meta || {}, now = s.server_time;
   if (m.timezone){ TZ = m.timezone; $("h-tzl").textContent = "Tijd (" + (TZ.includes("/") ? TZ.split("/").pop().replace("_", " ") : TZ) + ")"; }
   $("h-sub").textContent = `${(m.symbol||"").replace(":USDT","")} · ${(m.exchange||"").toUpperCase()}`;
+  if (m.symbol){ const b = m.symbol.split("/")[0].toUpperCase(); if (b !== BASE) setBase(b); }
   const mode = (m.mode||"").toUpperCase(); const mb = $("h-mode");
   mb.textContent = mode === "LIVE" ? "● LIVE · ECHT GELD" : mode; mb.style.color = mode === "LIVE" ? "var(--short)" : mode === "TESTNET" ? "var(--chart)" : "var(--warn)";
   const price = s.chart?.price ?? s.execution?.price, pe = $("h-price");
@@ -648,13 +673,13 @@ function renderChart(c){
   const lq = c.liquidity, lbox = $("c-liq");
   if (!lq || !(lq.clusters || []).length) { lbox.innerHTML = `<div class="empty" style="padding:10px">Nog geen schatting (open-interest-historie nodig)</div>`; $("c-liq-n").textContent = ""; }
   else {
-    $("c-liq-n").textContent = `${num(lq.total_btc, 0)} BTC binnen ±8%`;
+    $("c-liq-n").textContent = `${num(lq.total_btc, 0)} ${BASE} binnen ±8%`;
     const rows = lq.clusters.map(x => ({...x})), px = c.price, mx = Math.max(...rows.map(x => x.strength));
     const strongMin = 0.15; let html = "", placed = false;
     rows.forEach(x => {
       if (!placed && x.price < px) { html += `<div class="mono" style="font-size:10.5px;color:var(--text);display:flex;align-items:center;gap:8px"><span style="flex:1;height:1px;background:#fff;opacity:.5"></span>koers ${usd(px, 0)}<span style="flex:1;height:1px;background:#fff;opacity:.5"></span></div>`; placed = true; }
       const col = x.side === "short" ? "#fb923c" : "#a78bfa", w = Math.max(4, x.strength / mx * 100);
-      html += `<div class="tf" style="grid-template-columns:70px minmax(0,1fr) 112px;padding:2px 6px" data-tip='${esc(JSON.stringify([["Cluster", x.side + "-liquidaties"], ["Prijs", usd(x.price, 0)], ["Afstand", signed(x.dist_pct, 2) + "%"], ["Omvang", num(x.btc, 0) + " BTC (" + usd(x.usd, 0) + ")"], ["Aandeel", pct(x.strength, 0)], ["Groot", x.strength >= strongMin ? "ja" : "nee"]]))}'>
+      html += `<div class="tf" style="grid-template-columns:70px minmax(0,1fr) 112px;padding:2px 6px" data-tip='${esc(JSON.stringify([["Cluster", x.side + "-liquidaties"], ["Prijs", usd(x.price, 0)], ["Afstand", signed(x.dist_pct, 2) + "%"], ["Omvang", num(x.btc, 0) + " " + BASE + " (" + usd(x.usd, 0) + ")"], ["Aandeel", pct(x.strength, 0)], ["Groot", x.strength >= strongMin ? "ja" : "nee"]]))}'>
         <span class="n" style="color:${col}">${usd(x.price, 0)}</span>
         <div style="height:10px;border-radius:5px;background:rgba(255,255,255,.04);overflow:hidden"><i style="display:block;height:100%;width:${w}%;background:${col};opacity:${x.strength >= strongMin ? 1 : .45};box-shadow:0 0 8px ${col}"></i></div>
         <span class="s" style="white-space:nowrap">${x.side === "short" ? "shorts" : "longs"} · ${pct(x.strength, 0)}</span></div>`;
@@ -735,7 +760,7 @@ function posCard(p, e, s){
   const long = p.side === "long", price = e.price ?? p.entry_price, tag = p.setup ? ` · ${SETUP_LBL[p.setup] || p.setup}` : "";
   if (p.status === "pending"){
     const left = Math.max(0, Math.round((p.entry_deadline - s.server_time) / 1000));
-    return `<div class="pos"><div class="top"><span class="pill" style="color:var(--warn)">◌ ${long ? "BUY" : "SELL"} LIMIT ${num(p.amount, 4)} BTC${tag}</span>
+    return `<div class="pos"><div class="top"><span class="pill" style="color:var(--warn)">◌ ${long ? "BUY" : "SELL"} LIMIT ${num(p.amount, 4)} ${BASE}${tag}</span>
       <span class="mono muted">nog ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")} geldig</span></div>
       <div class="kv"><span class="k">Limit-prijs</span><span class="v">${usd(p.entry_price, 1)}</span>
       <span class="k">Huidige prijs</span><span class="v">${usd(price, 1)}</span>
@@ -748,7 +773,7 @@ function posCard(p, e, s){
   const upnlCls = p.unrealized_pnl >= 0 ? "up" : "down";
   const hold = p.max_hold_hours ? `max ${Math.round(p.max_hold_hours)} u · nog ${Math.max(0, Math.round(p.max_hold_hours - (s.server_time - p.entry_time) / 3.6e6))} u` : (noTp ? "tot de trend omslaat" : "");
   return `<div class="pos">
-    <div class="top"><span class="pill" style="color:${long ? "var(--long)" : "var(--short)"}">${long ? "▲ LONG" : "▼ SHORT"} ${num(p.amount, 4)} BTC${tag}</span>
+    <div class="top"><span class="pill" style="color:${long ? "var(--long)" : "var(--short)"}">${long ? "▲ LONG" : "▼ SHORT"} ${num(p.amount, 4)} ${BASE}${tag}</span>
       <span class="mono ${upnlCls}" style="font-size:16px;font-weight:700">${sgnUsd(p.unrealized_pnl)} <span style="font-size:11px">(${signed(p.unrealized_r,2)}R)</span></span></div>
     <div class="lane"><div class="ln"></div>
       <div class="mk" style="left:${at(p.entry_price)}%;background:#a78bfa;box-shadow:0 0 8px #a78bfa;opacity:.8"></div>
@@ -760,7 +785,7 @@ function posCard(p, e, s){
       <span class="k">Risico</span><span class="v">${usd(p.risk_amount)}</span>
       <span class="k">Funding</span><span class="v">${p.funding ? sgnUsd(-p.funding) : "$0.00"}</span>
       ${p.setup ? `<span class="k">Uitstap</span><span class="v">${noTp ? "stop volgt de Supertrend-lijn · " : `doel ${usd(p.take_profit, 0)} · `}${hold}</span>`
-        : `<span class="k">1e winstname</span><span class="v">${p.partial_done ? `✓ ${usd(p.partial_price,0)} (+${usd(p.partial_pnl)}) · rest ${num(p.remaining_amount,4)} BTC` : p.partial_level ? `bij ${usd(p.partial_level,0)}` : "uit"}</span>`}</div></div>`;
+        : `<span class="k">1e winstname</span><span class="v">${p.partial_done ? `✓ ${usd(p.partial_price,0)} (+${usd(p.partial_pnl)}) · rest ${num(p.remaining_amount,4)} ${BASE}` : p.partial_level ? `bij ${usd(p.partial_level,0)}` : "uit"}</span>`}</div></div>`;
 }
 
 /* ---------- review agent ---------- */

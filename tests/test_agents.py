@@ -1024,3 +1024,17 @@ def test_backtest_runs_with_trend_strategy(randomwalk, tmp_path):
         assert t["setup"] in ("donchian", "supertrend")
         assert t["partial_done"] in (0, None)                  # trend: geen gedeeltelijke winstname
     assert res["stats"]["trades"] == len(res["trades"])
+
+
+def test_multi_asset_helpers():
+    from tradingagent.config import base_asset, load_config
+    from tradingagent.agents.chart_agent import ChartAgent
+    from tradingagent.news import relevance_words
+    from tradingagent.binance_data import binance_symbol
+    assert base_asset("ETH/USDT:USDT") == "ETH" and base_asset("BTC/USDT:USDT") == "BTC"
+    assert binance_symbol("ETH/USDT:USDT") == "ETHUSDT"
+    rond = lambda px: [l["price"] for l in ChartAgent.key_levels({}, px) if l.get("kind") == "rond"]
+    assert rond(61_234) == [61_000, 62_000] and rond(1_657) == [1_600, 1_700]
+    assert relevance_words("ETH").search("Ethereum staking hits record") and not relevance_words("BTC").search("Ethereum staking")
+    cfg = load_config("config-eth.example.yaml")
+    assert cfg.exchange.symbol == "ETH/USDT:USDT" and not cfg.outlook.enabled and cfg.pages.branch == "dashboard-data-eth"

@@ -15,8 +15,9 @@ from .strategy_params import StrategyParams
 
 def build(cfg: Config, market: MarketData | None = None, storage: Storage | None = None,
           params: StrategyParams | None = None, use_llm: bool = True, live_news: bool = True) -> Orchestrator:
-    from .config import apply_strategy
+    from .config import apply_strategy, base_asset
     cfg = apply_strategy(cfg)
+    asset = base_asset(cfg.exchange.symbol)
     storage = storage or Storage(cfg.db_path)
     params = params or StrategyParams.load(cfg.params_path)
     exchange = None
@@ -33,11 +34,12 @@ def build(cfg: Config, market: MarketData | None = None, storage: Storage | None
 
     execution = ExecutionAgent(cfg.risk, broker, storage, cfg.exchange.mode, delay,
                                tz=tzinfo_from(cfg.schedule.timezone))
+    execution.asset = asset
     from .agents.counterfactual import Counterfactual
 
     review = ReviewAgent(params, cfg.params_path, market, storage, lookahead_ms=delay,
                          min_occurrences=cfg.review.min_occurrences, window=cfg.review.window,
-                         learning=cfg.review.learning, llm=make_llm(cfg.llm) if use_llm else None,
+                         learning=cfg.review.learning, llm=make_llm(cfg.llm, asset) if use_llm else None,
                          counterfactual=Counterfactual(chart, market, cfg.risk), review_cfg=cfg.review)
     if cfg.outlook.enabled:
         chart.outlook_targets = review.outlook_targets = list(cfg.outlook.targets)
@@ -55,7 +57,7 @@ def build(cfg: Config, market: MarketData | None = None, storage: Storage | None
     if live_news and cfg.news.enabled:
         from .news import NewsService
 
-        orch.news = NewsService(cfg.news, storage, cfg.llm if use_llm else None)
+        orch.news = NewsService(cfg.news, storage, cfg.llm if use_llm else None, asset=asset)
         review.news = orch.news
     if live_news and cfg.macro.enabled:
         from .macro import MacroCalendar

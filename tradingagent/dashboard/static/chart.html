@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>BTC Chart · TradingAgent</title>
+<title>Chart · TradingAgent</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" type="image/svg+xml" href="icon.svg">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
@@ -110,7 +110,7 @@ body.embed .back{display:none}
 <body>
 <div class="top">
   <a class="back" href="./">← Command Center</a>
-  <div class="sym"><b>BTC / USDT</b><small>PERPETUAL · OKX</small></div>
+  <div class="sym"><b id="sym">BTC / USDT</b><small>PERPETUAL · OKX</small></div>
   <div class="px"><span class="v" id="px">—</span><span class="d" id="chg">—</span></div>
   <div class="grp" id="tfs">
     <button data-tf="1m">1m</button><button data-tf="5m">5m</button><button data-tf="15m">15m</button>
@@ -166,17 +166,24 @@ body.embed .back{display:none}
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const usd = (v, d=0) => v == null || isNaN(v) ? "—" : "$" + (+v).toLocaleString("en-US", {minimumFractionDigits:d, maximumFractionDigits:d});
-const fmtP = v => (+v).toLocaleString("en-US", {minimumFractionDigits:1, maximumFractionDigits:1});
+const fmtP = v => { const d = Math.abs(+v) < 10000 ? 2 : 1; return (+v).toLocaleString("en-US", {minimumFractionDigits: d, maximumFractionDigits: d}); };
 const store = {get(k, d){ try { const v = localStorage.getItem("tv." + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
                set(k, v){ try { localStorage.setItem("tv." + k, JSON.stringify(v)); } catch {} }};
 
 /* ---------- bronnen ---------- */
 const PAGES = location.hostname.endsWith(".github.io") ? {
   owner: location.hostname.split(".")[0], repo: location.pathname.split("/").filter(Boolean)[0] || location.hostname,
-  branch: "dashboard-data" } : null;
+  branch: null } : null;
+const ASSET_PORTS = {btc: "8050", eth: "8051"};
+const ASSET = ((new URLSearchParams(location.search).get("asset")) ||
+  Object.keys(ASSET_PORTS).find(k => ASSET_PORTS[k] === location.port) || "btc").toLowerCase();
+const BASE = ASSET.toUpperCase();
+if (PAGES) PAGES.branch = ASSET === "btc" ? "dashboard-data" : `dashboard-data-${ASSET}`;
 const EMBED = new URLSearchParams(location.search).has("embed") && window.parent !== window;
 if (EMBED) document.body.classList.add("embed");
-const OKX = "https://www.okx.com", INST = "BTC-USDT-SWAP";
+const OKX = "https://www.okx.com", INST = `${BASE}-USDT-SWAP`;
+document.getElementById("sym").textContent = `${BASE} / USDT`;
+document.querySelector(".back").href = "./" + (PAGES && ASSET !== "btc" ? `?asset=${ASSET}` : "");
 const TF = {"1m": {bar: "1m", sec: 60}, "5m": {bar: "5m", sec: 300}, "15m": {bar: "15m", sec: 900},
             "1h": {bar: "1H", sec: 3600}, "4h": {bar: "4H", sec: 14400}, "1d": {bar: "1Dutc", sec: 86400}, "1w": {bar: "1Wutc", sec: 604800}};
 let tf = TF[store.get("tf", "15m")] ? store.get("tf", "15m") : "15m";
@@ -261,6 +268,8 @@ async function loadTf(){
     source = "bot"; bars = botBars();
     status(bars.length ? "OKX niet bereikbaar · bot-data" : "OKX niet bereikbaar", "warn");
   }
+  if (bars.length){ const prec = bars[bars.length - 1].close < 10000 ? 2 : 1;
+    candles.applyOptions({priceFormat: {type: "price", precision: prec, minMove: prec === 2 ? .01 : .1}}); }
   setAll(0); chart.timeScale().scrollToRealTime();
   $("loading").style.display = "none";
   connectWs();
@@ -334,7 +343,7 @@ function headerPrice(p){
   if (lastPx != null && p !== lastPx) el.className = "v " + (p > lastPx ? "up" : "down");
   lastPx = p;
   if (open24){ const d = (p / open24 - 1) * 100, c = $("chg"); c.textContent = (d >= 0 ? "+" : "") + d.toFixed(2) + "% 24u"; c.className = "d " + (d >= 0 ? "up" : "down"); }
-  document.title = `${fmtP(p)} · BTC Chart`;
+  document.title = `${fmtP(p)} · ${BASE} Chart`;
 }
 async function ticker(){
   try { const t = (await okx(`/api/v5/market/ticker?instId=${INST}`))[0]; open24 = +t.open24h; headerPrice(+t.last); } catch {}
@@ -344,7 +353,7 @@ function legend(bar){
   if (!b){ $("legend").innerHTML = ""; return; }
   const chg = (b.close / b.open - 1) * 100, cls = b.close >= b.open ? "up" : "down";
   const lbl = {"1h": "1u", "4h": "4u", "1d": "1D", "1w": "1W"}[tf] || tf;
-  $("legend").innerHTML = `<span class="t">BTCUSDT.P · ${lbl}</span>`
+  $("legend").innerHTML = `<span class="t">${BASE}USDT.P · ${lbl}</span>`
     + ["O", "H", "L", "C"].map((k, i) => `<span><i>${k}</i><b class="${cls}">${fmtP([b.open, b.high, b.low, b.close][i])}</b></span>`).join("")
     + `<span class="${cls}">${chg >= 0 ? "+" : ""}${chg.toFixed(2)}%</span>`
     + (tog.ema ? `<span class="ema20">EMA 20</span><span class="ema50">EMA 50</span>` : "");

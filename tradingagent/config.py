@@ -233,6 +233,14 @@ class Config:
         return asdict(self)
 
 
+ASSET_NAMES = {"BTC": "bitcoin", "ETH": "ethereum", "SOL": "solana"}
+
+
+def base_asset(symbol: str) -> str:
+    """'ETH/USDT:USDT' -> 'ETH'."""
+    return symbol.split("/")[0].split("-")[0].upper()
+
+
 def apply_strategy(cfg: "Config") -> "Config":
     """Trend-strategie: risicoregels die bij lange verliesreeksen en grote winnaars passen.
     - vast risico per trade (geen verkleining na verliezen: juist dan komen de grote trends)
