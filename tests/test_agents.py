@@ -1006,16 +1006,17 @@ def test_execution_allows_one_trade_per_setup_without_opposite(tmp_path):
 def test_trend_config_overrides_risk():
     from tradingagent.config import apply_strategy
     cfg = Config()
+    assert apply_strategy(cfg) is cfg                         # standaard confluence: niets veranderd
+    cfg.strategy.name = "trend"
     eff = apply_strategy(cfg)
     assert eff.risk.risk_per_trade_usd == 0 and eff.risk.risk_per_trade_pct == 0.5
     assert not eff.risk.adaptive_risk and eff.risk.max_drawdown_pct == 30 and eff.schedule.min_trades_per_day == 0
     assert cfg.risk.risk_per_trade_usd == 50                                  # origineel onaangeroerd
-    cfg.strategy.name = "confluence"
-    assert apply_strategy(cfg) is cfg
 
 
 def test_backtest_runs_with_trend_strategy(randomwalk, tmp_path):
-    cfg = Config(data_dir=str(tmp_path))                     # standaard: strategy trend
+    cfg = Config(data_dir=str(tmp_path))
+    cfg.strategy.name = "trend"
     end = int(randomwalk["1m"]["ts"].iloc[-1])
     start = end - 4 * 86_400_000
     res = run_backtest(cfg, randomwalk, start, end, step_minutes=15)
