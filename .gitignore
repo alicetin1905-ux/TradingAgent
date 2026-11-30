@@ -9,3 +9,5 @@ data/
 .pytest_cache/
 config-eth.yaml
 data-eth/
+config-sol.yaml
+data-sol/
