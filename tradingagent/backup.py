@@ -24,8 +24,11 @@ ICLOUD = Path.home() / "Library" / "Mobile Documents" / "com~apple~CloudDocs"
 def backup_dir(cfg: Config) -> Path:
     if cfg.backup.dir:
         return Path(cfg.backup.dir).expanduser()
+    from .config import base_asset
+    asset = base_asset(cfg.exchange.symbol)
+    sub = "" if asset == "BTC" else asset          # ETH-bot: eigen submap, zodat de bestanden niet botsen
     if ICLOUD.is_dir():
-        return ICLOUD / "TradingAgent-backup"
+        return ICLOUD / "TradingAgent-backup" / sub
     return Path(cfg.data_dir) / "backups"
 
 

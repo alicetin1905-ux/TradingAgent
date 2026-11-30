@@ -7,3 +7,5 @@ config.yaml
 data/
 *.db
 .pytest_cache/
+config-eth.yaml
+data-eth/

@@ -1,0 +1,105 @@
+# ETH-bot: dezelfde drie agents, maar voor ETH perpetual futures. Kopieer naar config-eth.yaml
+# (dat doet ./scripts/install_macos.sh --eth vanzelf). Eigen database, dashboard (poort 8051) en dienst.
+# API-sleutels NOOIT hier, alleen als omgevingsvariabelen.
+
+exchange:
+  id: okx                  # ccxt-id: okx, binanceusdm, bybit, bitget, ...
+  symbol: ETH/USDT:USDT    # ETH perpetual future (USDT-margined)
+  mode: paper              # paper -> testnet -> live  (in deze volgorde testen!)
+  candles_per_timeframe: 300
+  use_futures_data: true   # funding rate, open interest en long/short-verhouding meewegen
+  use_liquidity: true      # geschatte liquidatieclusters gebruiken voor entry, stop en doel
+
+strategy:                      # zie README: "Strategie: trend"
+  name: confluence             # confluence (oorspronkelijk systeem) of trend (Donchian-55 1H + Supertrend 4H)
+  donchian: true
+  supertrend: true
+  risk_pct: 0.5                # risico per trade in % van equity (trend vervangt risk_per_trade_usd)
+  max_drawdown_pct: 30         # kill switch voor de trendstrategie
+  max_sl_distance_pct: 15
+  max_positions: 2             # één per setup (op papier; live voorlopig 1)
+
+schedule:
+  loop_seconds: 60
+  min_trades_per_day: 1        # trend negeert dit (geen dagminimum)
+  max_trades_per_day: 5
+  cooldown_minutes: 60
+  timezone: Europe/Brussels    # handelsdag, week en dashboard in jouw tijd (of vast: "+01:00")
+  force_after_hour: 18         # nog geen trade om 18:00? soepelere drempel (halve positiegrootte)
+  last_call_hour: 21           # laatste kans om 21:00, maar nooit tegen de 4h/1D trend in
+  review_delay_minutes: 240    # Review Agent kijkt 4 uur na de exit wat de grafiek deed
+
+risk:                          # parameters van de Execution Agent (worden NIET automatisch aangepast)
+  capital_usd: 2000            # kapitaal voor de Execution Agent (+ zijn eigen winst/verlies)
+  adaptive_risk: true          # agent bepaalt zelf zijn risico: minder na verliezen / in drawdown
+  min_risk_per_trade_pct: 0.5
+  risk_per_trade_usd: 50       # risico per trade bij de start (USDT); groeit/krimpt mee met equity
+  risk_per_trade_pct: 1.0      # alleen gebruikt als risk_per_trade_usd: 0
+  max_leverage: 5
+  max_daily_loss_usd: 150      # dagverlieslimiet in USDT; daarna geen trades meer die dag
+  max_daily_loss_pct: 3.0      # alleen gebruikt als max_daily_loss_usd: 0
+  max_drawdown_pct: 15.0
+  min_reward_risk: 1.2
+  max_sl_distance_pct: 3.0
+  min_sl_distance_pct: 0.15
+  taker_fee_pct: 0.05           # market-orders (stop-loss)
+  maker_fee_pct: 0.02           # limit-orders (entry, winstnames)
+  slippage_pct: 0.02
+  order_type: limit             # limit (post-only, maker) of market
+  entry_timeout_minutes: 5      # limit-order niet gevuld na 5 min -> annuleren
+  partial_tp_fraction: 0.5      # helft eruit bij +1R, stop naar break-even, rest trailing (0 = uit)
+  trail_r: 1.0                  # meeschuivende stop op 1R van de beste prijs
+  limit_reprices: 1             # directe limit-order niet gevuld: 1x opnieuw op actuele prijs
+  max_weekly_loss_usd: 300      # weekverlieslimiet (maandag 00:00 UTC); 0 = uit
+  outlook_against_factor: 0.75  # trade tegen je lange-termijnvisie in: 75% van het risico (1.0 = uit)
+  quality_sizing: true          # sterk signaal = vol risico, randgeval = 60%
+  min_quality_factor: 0.6
+  funding_interval_hours: 8     # OKX: funding om 00:00, 08:00, 16:00 UTC
+  expensive_funding_pct: 0.03   # duurder dan dit tegen je richting: geen entry vlak ervoor
+  funding_avoid_minutes: 15
+  max_hold_hours: 24            # zolang de eerste winstname niet gehaald is
+  runner_max_hold_hours: 72     # harde limiet voor het restant
+  margin_mode: isolated
+
+review:
+  learning: true                # false = alleen analyseren, niets aanpassen
+  min_occurrences: 3            # diagnose moet 3x voorkomen ...
+  window: 10                    # ... in de laatste 10 trades
+  test_changes: true            # aanpassing eerst doorrekenen op de laatste trades
+  test_trades: 20
+  test_margin_r: 0.25           # alleen doorvoeren als hij minstens 0,25R beter was
+  exit_tune_every: 10           # elke 10 trades trailing stop / eerste winstname doorrekenen
+  segment_min_trades: 15        # combinatie (bijv. short in de Aziatische sessie) met >= 15 trades ...
+  segment_block_avg_r: -0.25    # ... en gemiddeld <= -0,25R wordt geblokkeerd ...
+  segment_block_days: 14        # ... voor 14 dagen
+
+outlook:                        # lange-termijnvisie: jouw koersdoelen gelden voor BTC, dus hier uit
+  enabled: false
+  targets: []                   # eigen ETH-doelen? bv. - {date: "2027-06-30", price: 6000, label: "medio 2027"}
+
+macro:
+  enabled: true                 # geen nieuwe trades rond FOMC/CPI/banencijfers
+  before_minutes: 60
+  after_minutes: 60
+
+news:
+  enabled: true
+  use_claude: true              # koppen laten labelen door Claude als llm.enabled aan staat
+
+llm:
+  enabled: false               # true + ANTHROPIC_API_KEY = Claude schrijft een verliesanalyse
+  model: claude-opus-5-5
+  effort: medium
+
+backup:                        # dagelijkse kopie van trading.db + geleerde parameters
+  enabled: true
+  dir: ""                      # leeg = iCloud Drive/TradingAgent-backup (of data/backups zonder iCloud)
+  keep: 14                     # aantal dagen bewaren
+
+pages:                         # dashboard live volgen op GitHub Pages (zie README)
+  enabled: false               # true = ook het ETH-dashboard op GitHub Pages (?asset=eth). Let op: openbaar!
+  branch: dashboard-data-eth
+  interval_minutes: 2
+  remote_url: ""               # leeg = dezelfde GitHub-repo als je TradingAgent-map
+
+data_dir: data-eth                # eigen database, back-ups in iCloud Drive/TradingAgent-backup/ETH

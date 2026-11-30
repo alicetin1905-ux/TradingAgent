@@ -54,6 +54,19 @@ PHRASES = [
     (re.compile(r"\bpush(es|ed)? back\b"), " pushback "),
 ]
 BTC_WORDS = re.compile(r"\b(bitcoin|btc|crypto|etf|fed|fomc|sec|stablecoin|market|saylor|strategy|blackrock)\b", re.I)
+ASSET_WORDS = {
+    "BTC": BTC_WORDS,
+    "ETH": re.compile(r"\b(ethereum|eth|ether|vitalik|staking|layer[- ]?2|l2|crypto|etf|fed|fomc|sec|stablecoin|market|blackrock)\b", re.I),
+}
+
+
+def relevance_words(asset: str) -> re.Pattern:
+    """Woorden die een kop relevant maken voor deze munt (anders telt de kop voor 40%)."""
+    if asset in ASSET_WORDS:
+        return ASSET_WORDS[asset]
+    from .config import ASSET_NAMES
+    name = ASSET_NAMES.get(asset, asset.lower())
+    return re.compile(rf"\b({re.escape(name)}|{re.escape(asset.lower())}|crypto|etf|fed|fomc|sec|market)\b", re.I)
 
 
 # ------------------------------------------------------------------ fetch
@@ -143,19 +156,22 @@ CLASSIFY_SYSTEM = (
 
 
 class ClaudeNewsClassifier:
-    def __init__(self, cfg: LLMConfig):
+    def __init__(self, cfg: LLMConfig, asset: str = "BTC"):
         import anthropic
+        from .config import ASSET_NAMES
 
         self.anthropic = anthropic
         self.client = anthropic.Anthropic()
         self.cfg = cfg
+        self.system = CLASSIFY_SYSTEM.replace("BTC-prijs", f"{asset}-prijs").replace(
+            "bitcoin", ASSET_NAMES.get(asset, asset.lower()))
 
     def classify(self, titles: list[str]) -> list[tuple[str, float]] | None:
         lines = "\n".join(f"{i}. {t}" for i, t in enumerate(titles))
         a = self.anthropic
         try:
             resp = self.client.beta.messages.create(
-                model=self.cfg.model, max_tokens=16000, system=CLASSIFY_SYSTEM,
+                model=self.cfg.model, max_tokens=16000, system=self.system,
                 betas=["server-side-fallback-2026-07-01"], fallbacks="default",
                 output_config={"effort": "low", "format": {"type": "json_schema", "schema": CLASSIFY_SCHEMA}},
                 messages=[{"role": "user", "content": f"<koppen>\n{lines}\n</koppen>"}],
@@ -179,13 +195,14 @@ class ClaudeNewsClassifier:
 
 # ---------------------------------------------------------------- service
 class NewsService:
-    def __init__(self, cfg: NewsConfig, storage: Storage, llm_cfg: LLMConfig | None = None):
+    def __init__(self, cfg: NewsConfig, storage: Storage, llm_cfg: LLMConfig | None = None, asset: str = "BTC"):
         self.cfg = cfg
         self.storage = storage
+        self.words = relevance_words(asset)
         self.classifier = None
         if llm_cfg is not None and llm_cfg.enabled and cfg.use_claude:
             try:
-                self.classifier = ClaudeNewsClassifier(llm_cfg)
+                self.classifier = ClaudeNewsClassifier(llm_cfg, asset)
             except Exception as e:
                 log.warning("Claude niet beschikbaar voor nieuws, woordenlijst wordt gebruikt: %s", e)
         self._last_refresh = 0
@@ -195,7 +212,7 @@ class NewsService:
         """Koppen die eerder met de woordenlijst gelabeld zijn opnieuw beoordelen (na een update)."""
         for it in self.storage.news_by_method("woordenlijst"):
             label, score = lexicon_score(it["title"])
-            score = round(score * (1.0 if BTC_WORDS.search(it["title"]) else 0.4), 3)
+            score = round(score * (1.0 if self.words.search(it["title"]) else 0.4), 3)
             if label != it["label"] or score != it["score"]:
                 self.storage.update_news(it["id"], label, score)
 
@@ -226,7 +243,7 @@ class NewsService:
             method = "claude" if scored else method
         scored = scored or [lexicon_score(t) for t in titles]
         for it, (label, score) in zip(fresh, scored):
-            relevance = 1.0 if BTC_WORDS.search(it["title"]) else 0.4
+            relevance = 1.0 if self.words.search(it["title"]) else 0.4
             self.storage.add_news({**it, "label": label, "score": round(score * relevance, 3), "method": method})
         log.info("Nieuws: %d nieuwe koppen (%s)", len(fresh), method)
         return len(fresh)

@@ -52,12 +52,13 @@ SYSTEM = (
 
 
 class ClaudeReviewer:
-    def __init__(self, cfg: LLMConfig):
+    def __init__(self, cfg: LLMConfig, asset: str = "BTC"):
         import anthropic  # pas importeren als het echt gebruikt wordt
 
         self.anthropic = anthropic
         self.client = anthropic.Anthropic()
         self.cfg = cfg
+        self.system = SYSTEM.replace("BTC-futures", f"{asset}-futures")
 
     def analyze_loss(self, trade: dict, sig: dict | None, metrics: dict, diagnoses: list,
                      market: MarketData) -> str | None:
@@ -86,7 +87,7 @@ class ClaudeReviewer:
             resp = self.client.beta.messages.create(
                 model=self.cfg.model,
                 max_tokens=16000,
-                system=SYSTEM,
+                system=self.system,
                 betas=["server-side-fallback-2026-07-01"],
                 fallbacks="default",
                 output_config={"effort": self.cfg.effort,
@@ -111,11 +112,11 @@ class ClaudeReviewer:
         return text
 
 
-def make_llm(cfg: LLMConfig):
+def make_llm(cfg: LLMConfig, asset: str = "BTC"):
     if not cfg.enabled:
         return None
     try:
-        return ClaudeReviewer(cfg)
+        return ClaudeReviewer(cfg, asset)
     except Exception as e:  # pakket ontbreekt / geen credentials
         log.warning("Claude-analyse uitgeschakeld: %s", e)
         return None

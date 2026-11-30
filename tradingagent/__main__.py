@@ -103,12 +103,13 @@ def cmd_backtest(cfg, args):
     logging.getLogger("tradingagent").setLevel(logging.WARNING)
     print(f"Historie downloaden ({args.days} dagen, alle 8 timeframes)...")
     if args.source == "binance":   # openbare Binance-datadump: jaren historie incl. open interest/long-short
-        from .binance_data import download_history_binance, fetch_futures_history_binance
+        from .binance_data import binance_symbol, download_history_binance, fetch_futures_history_binance
         cache = Path(cfg.data_dir) / "binance"
-        data = download_history_binance(start, end, cache)
+        bsym = binance_symbol(cfg.exchange.symbol)
+        data = download_history_binance(start, end, cache, bsym)
         from .binance_data import last_complete_ms
         end = min(end, last_complete_ms(data))
-        fut = fetch_futures_history_binance(start - 7 * 86_400_000, end, cache) if cfg.exchange.use_futures_data else None
+        fut = fetch_futures_history_binance(start - 7 * 86_400_000, end, cache, bsym) if cfg.exchange.use_futures_data else None
     else:
         ex = make_exchange(cfg.exchange)
         data = download_history(ex, cfg.exchange.symbol, start, end)

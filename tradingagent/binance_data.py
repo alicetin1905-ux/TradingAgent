@@ -78,18 +78,18 @@ KCOLS = ["open_time", "open", "high", "low", "close", "volume", "close_time", "q
          "taker_buy_volume", "taker_buy_quote_volume", "ignore"]
 
 
-def _klines(tf: str, start: date, end: date, cache: Path) -> pd.DataFrame:
+def _klines(tf: str, start: date, end: date, cache: Path, symbol: str = SYMBOL) -> pd.DataFrame:
     today = datetime.now(timezone.utc).date()
     this_month = today.replace(day=1)
     jobs = []
     for m in _months(start, end):
         if m < this_month:
-            name = f"{SYMBOL}-{tf}-{m:%Y-%m}.zip"
-            jobs.append((f"{BASE}/monthly/klines/{SYMBOL}/{tf}/{name}", cache / "klines" / tf / name))
+            name = f"{symbol}-{tf}-{m:%Y-%m}.zip"
+            jobs.append((f"{BASE}/monthly/klines/{symbol}/{tf}/{name}", cache / "klines" / tf / name))
         else:   # lopende maand: per dag
             for d in _days(m, min(end, today)):
-                name = f"{SYMBOL}-{tf}-{d:%Y-%m-%d}.zip"
-                jobs.append((f"{BASE}/daily/klines/{SYMBOL}/{tf}/{name}", cache / "klines" / tf / name))
+                name = f"{symbol}-{tf}-{d:%Y-%m-%d}.zip"
+                jobs.append((f"{BASE}/daily/klines/{symbol}/{tf}/{name}", cache / "klines" / tf / name))
     with ThreadPoolExecutor(8) as pool:
         parts = list(pool.map(lambda j: _csv(_get(*j), KCOLS), jobs))
     df = pd.concat([p for p in parts if len(p)], ignore_index=True) if any(len(p) for p in parts) else pd.DataFrame(columns=KCOLS)
@@ -104,7 +104,13 @@ def _klines(tf: str, start: date, end: date, cache: Path) -> pd.DataFrame:
     return df.set_index("ts", drop=False)
 
 
-def download_history_binance(start_ms: int, end_ms: int, cache_dir: str | Path = "data/binance") -> dict[str, pd.DataFrame]:
+def binance_symbol(symbol: str) -> str:
+    """'ETH/USDT:USDT' -> 'ETHUSDT'."""
+    return symbol.split(":")[0].replace("/", "").replace("-", "").upper()
+
+
+def download_history_binance(start_ms: int, end_ms: int, cache_dir: str | Path = "data/binance",
+                             symbol: str = SYMBOL) -> dict[str, pd.DataFrame]:
     """Candles voor alle 8 timeframes (incl. 300 candles warm-up), zelfde vorm als download_history."""
     cache = Path(cache_dir)
     out = {}
@@ -113,7 +119,7 @@ def download_history_binance(start_ms: int, end_ms: int, cache_dir: str | Path =
         warm = start_ms - 300 * TF_MS[tf]
         s = datetime.fromtimestamp(warm / 1000, tz=timezone.utc).date()
         # weekcandles zijn in de dump niet altijd per maand beschikbaar: opbouwen uit dagcandles (week = maandag)
-        df = _weekly_from_daily(_klines("1d", s, e, cache)) if tf == "1w" else _klines(tf, s, e, cache)
+        df = _weekly_from_daily(_klines("1d", s, e, cache, symbol)) if tf == "1w" else _klines(tf, s, e, cache, symbol)
         out[tf] = df[(df["ts"] >= warm) & (df["ts"] < end_ms)]
         log.info("Binance %s: %d candles", tf, len(out[tf]))
     return out
@@ -136,26 +142,27 @@ def last_complete_ms(data: dict[str, pd.DataFrame]) -> int:
     return int(data["1m"]["ts"].iloc[-1]) + 60_000
 
 
-def fetch_futures_history_binance(start_ms: int, end_ms: int, cache_dir: str | Path = "data/binance") -> dict:
+def fetch_futures_history_binance(start_ms: int, end_ms: int, cache_dir: str | Path = "data/binance",
+                                  symbol: str = SYMBOL) -> dict:
     """Open interest (BTC) en long/short-verhouding per uur, funding per 8 uur."""
     cache = Path(cache_dir)
     s = datetime.fromtimestamp(start_ms / 1000, tz=timezone.utc).date()
     e = datetime.fromtimestamp(end_ms / 1000, tz=timezone.utc).date()
-    jobs = [(f"{BASE}/daily/metrics/{SYMBOL}/{SYMBOL}-metrics-{d:%Y-%m-%d}.zip",
-             cache / "metrics" / f"{SYMBOL}-metrics-{d:%Y-%m-%d}.zip") for d in _days(s, e)]
+    jobs = [(f"{BASE}/daily/metrics/{symbol}/{symbol}-metrics-{d:%Y-%m-%d}.zip",
+             cache / "metrics" / f"{symbol}-metrics-{d:%Y-%m-%d}.zip") for d in _days(s, e)]
     mcols = ["create_time", "symbol", "sum_open_interest", "sum_open_interest_value", "count_toptrader_long_short_ratio",
              "sum_toptrader_long_short_ratio", "count_long_short_ratio", "sum_taker_long_short_vol_ratio"]
     with ThreadPoolExecutor(8) as pool:
         parts = list(pool.map(lambda j: _csv(_get(*j), mcols), jobs))
     m = pd.concat([p for p in parts if len(p)], ignore_index=True) if any(len(p) for p in parts) else pd.DataFrame(columns=mcols)
-    out = {"contract_size": 1.0}   # open interest staat al in BTC
+    out = {"contract_size": 1.0}   # open interest staat al in de munt zelf
     if len(m):
         m["ts"] = pd.to_datetime(m["create_time"], utc=True).dt.as_unit("ms").astype("int64")
         m = m[m["ts"] % 3_600_000 == 0].sort_values("ts")   # elk heel uur, zoals de live-data
         out["oi"] = pd.DataFrame({"ts": m["ts"].astype("int64"), "value": m["sum_open_interest"].astype(float)}).reset_index(drop=True)
         out["ls"] = pd.DataFrame({"ts": m["ts"].astype("int64"), "value": m["count_long_short_ratio"].astype(float)}).reset_index(drop=True)
-    fjobs = [(f"{BASE}/monthly/fundingRate/{SYMBOL}/{SYMBOL}-fundingRate-{mo:%Y-%m}.zip",
-              cache / "funding" / f"{SYMBOL}-fundingRate-{mo:%Y-%m}.zip") for mo in _months(s, e)]
+    fjobs = [(f"{BASE}/monthly/fundingRate/{symbol}/{symbol}-fundingRate-{mo:%Y-%m}.zip",
+              cache / "funding" / f"{symbol}-fundingRate-{mo:%Y-%m}.zip") for mo in _months(s, e)]
     fparts = [_csv(_get(*j), ["calc_time", "funding_interval_hours", "last_funding_rate"]) for j in fjobs]
     f = pd.concat([p for p in fparts if len(p)], ignore_index=True) if any(len(p) for p in fparts) else None
     if f is not None and len(f):

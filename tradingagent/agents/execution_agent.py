@@ -39,6 +39,7 @@ def next_funding_ms(now_ms: int, interval_h: float = 8.0) -> int:
 
 class ExecutionAgent:
     max_positions = 1
+    asset = "BTC"            # basismunt, alleen voor meldingen (factory zet dit)
 
     def __init__(self, risk: RiskConfig, broker: Broker, storage: Storage, mode: str, review_delay_ms: int,
                  tz=timezone.utc):
@@ -174,8 +175,8 @@ class ExecutionAgent:
         max_amount = balance * r.max_leverage / entry
         amount = self.broker.round_amount(min(amount, max_amount))
         if amount <= 0 or amount < self.broker.min_amount:
-            return False, f"positie te klein ({amount} BTC) voor deze balans/stop", 0.0
-        return True, (f"ok: {amount} BTC, risico {risk_amount:.2f} ({pct * risk_factor * quality:.2f}% van "
+            return False, f"positie te klein ({amount} {self.asset}) voor deze balans/stop", 0.0
+        return True, (f"ok: {amount} {self.asset}, risico {risk_amount:.2f} ({pct * risk_factor * quality:.2f}% van "
                       f"{balance:.2f}; {why}), R:R {rr:.2f}"), amount
 
     # ------------------------------------------------------------- status
@@ -258,12 +259,12 @@ class ExecutionAgent:
         }
         trade["id"] = self.storage.add_trade(trade)
         if res["status"] == "pending":
-            log.info("LIMIT-ORDER #%s %s %.4f BTC @ %.2f (%s, geldig %d min) SL %.2f TP %.2f (%s)",
-                     trade["id"], sig.direction.upper(), res["amount"], price, sig.entry_mode, timeout,
+            log.info("LIMIT-ORDER #%s %s %.4f %s @ %.2f (%s, geldig %d min) SL %.2f TP %.2f (%s)",
+                     trade["id"], sig.direction.upper(), res["amount"], self.asset, price, sig.entry_mode, timeout,
                      sl, tp, reason)
         else:
-            log.info("TRADE GEOPEND #%s %s %.4f BTC @ %.2f SL %.2f TP %.2f (%s)",
-                     trade["id"], sig.direction.upper(), res["amount"], price, sl, tp, reason)
+            log.info("TRADE GEOPEND #%s %s %.4f %s @ %.2f SL %.2f TP %.2f (%s)",
+                     trade["id"], sig.direction.upper(), res["amount"], self.asset, price, sl, tp, reason)
         return trade
 
     # ------------------------------------------------------------ manage
@@ -290,8 +291,8 @@ class ExecutionAgent:
             log.info("Limit-order #%s niet gevuld - geannuleerd", trade["id"])
             return None
         if was_pending and trade["status"] == "open":
-            log.info("LIMIT-ORDER GEVULD #%s %s %.4f BTC @ %.2f", trade["id"], trade["side"].upper(),
-                     trade["amount"], trade["entry_price"])
+            log.info("LIMIT-ORDER GEVULD #%s %s %.4f %s @ %.2f", trade["id"], trade["side"].upper(),
+                     trade["amount"], self.asset, trade["entry_price"])
         if upd.get("partial_done") and not exit_info:
             log.info("Eerste winstname #%s @ %.2f (+%.2f), stop naar break-even", trade["id"],
                      trade["partial_price"], trade["partial_pnl"])

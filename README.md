@@ -202,6 +202,35 @@ Eenmalig instellen:
 
 Op de iPhone open je de link in Safari en kies je Deel → **Zet op beginscherm**.
 
+### ETH-bot: dezelfde drie agents voor ETH futures
+
+Naast de BTC-bot kan een tweede, volledig losstaande set agents draaien voor de **ETH perpetual**
+(`ETH/USDT:USDT`). De code is dezelfde; alleen de instellingen verschillen.
+
+| | BTC-bot | ETH-bot |
+|---|---|---|
+| Config | `config.yaml` | `config-eth.yaml` (voorbeeld: `config-eth.example.yaml`) |
+| Database, logboek, geleerde parameters | `data/` | `data-eth/` |
+| Dashboard | http://localhost:8050 | http://localhost:8051 |
+| Dienst (launchd) | `com.tradingagent.bot` | `com.tradingagent.eth` |
+| GitHub Pages | `…/TradingAgent/` | `…/TradingAgent/?asset=eth` (branch `dashboard-data-eth`) |
+| Back-up | iCloud Drive/TradingAgent-backup | iCloud Drive/TradingAgent-backup/ETH |
+
+- **Kapitaal en risico:** standaard ook $2,000 en $50 risico per trade. Elke bot heeft zijn eigen saldo en eigen
+  dag- en weeklimieten.
+- **Lange-termijnvisie:** staat uit, want jouw koersdoelen gelden voor BTC.
+- **Ronde getallen** schalen mee met de prijs: per $1,000 bij BTC, per $100 bij ETH.
+- **Nieuws:** koppen over Ethereum tellen voor de ETH-bot volledig mee.
+- **Dashboard:** met de knoppen **BTC | ETH** linksboven wissel je tussen de twee bots.
+
+Installeren of bijwerken op de Mac:
+```bash
+cd ~/TradingAgent && git pull && ./scripts/install_macos.sh --eth
+```
+Stoppen: `./scripts/install_macos.sh --eth --stop`. De BTC-bot blijft gewoon doordraaien.
+
+Ook het ETH-dashboard op GitHub Pages zetten? Zet in `config-eth.yaml` onder `pages:` de waarde `enabled: true`.
+
 ### 24/7 op een Mac (bijv. Mac mini)
 
 ```bash

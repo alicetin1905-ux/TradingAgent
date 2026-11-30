@@ -187,10 +187,11 @@ class ChartAgent:
         w1 = frames.get("1w")
         if w1 is not None and len(w1):
             levels.append({"name": "weekopening", "price": float(w1["close"].iloc[-1])})
-        step = 1000.0
+        step = 10.0 ** (math.floor(math.log10(price)) - 1) if price > 0 else 1.0   # BTC 60k: 1000, ETH 3k: 100
         base = math.floor(price / step) * step
-        levels += [{"name": f"rond {base:,.0f}".replace(",", "."), "price": base, "kind": "rond"},
-                   {"name": f"rond {base + step:,.0f}".replace(",", "."), "price": base + step, "kind": "rond"}]
+        fmt = (lambda v: f"{v:,.0f}".replace(",", ".")) if step >= 1 else (lambda v: f"{v:g}")
+        levels += [{"name": f"rond {fmt(base)}", "price": base, "kind": "rond"},
+                   {"name": f"rond {fmt(base + step)}", "price": base + step, "kind": "rond"}]
         return levels
 
     # ------------------------------------------------------------ regime
