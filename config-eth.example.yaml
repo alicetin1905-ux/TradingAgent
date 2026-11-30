@@ -73,9 +73,12 @@ review:
   segment_block_avg_r: -0.25    # ... en gemiddeld <= -0,25R wordt geblokkeerd ...
   segment_block_days: 14        # ... voor 14 dagen
 
-outlook:                        # lange-termijnvisie: jouw koersdoelen gelden voor BTC, dus hier uit
-  enabled: false
-  targets: []                   # eigen ETH-doelen? bv. - {date: "2027-06-30", price: 6000, label: "medio 2027"}
+outlook:                        # jouw lange-termijnvisie voor ETH (in het achterhoofd van de Review Agent)
+  enabled: true
+  targets:
+    - {date: "2028-01-01", price: 3300, label: "01-01-2028"}
+    - {date: "2028-04-15", price: 4958, label: "halving 2028 (ATH)"}   # ATH 24-08-2025 (Binance perp)
+    - {date: "2029-08-15", price: 7300, label: "Q3 2029"}
 
 macro:
   enabled: true                 # geen nieuwe trades rond FOMC/CPI/banencijfers

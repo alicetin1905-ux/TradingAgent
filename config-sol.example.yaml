@@ -73,9 +73,12 @@ review:
   segment_block_avg_r: -0.25    # ... en gemiddeld <= -0,25R wordt geblokkeerd ...
   segment_block_days: 14        # ... voor 14 dagen
 
-outlook:                        # lange-termijnvisie: jouw koersdoelen gelden voor BTC, dus hier uit
-  enabled: false
-  targets: []                   # eigen SOL-doelen? bv. - {date: "2027-06-30", price: 400, label: "medio 2027"}
+outlook:                        # jouw lange-termijnvisie voor SOL (in het achterhoofd van de Review Agent)
+  enabled: true
+  targets:
+    - {date: "2028-01-01", price: 170, label: "01-01-2028"}
+    - {date: "2028-04-15", price: 296, label: "halving 2028 (ATH)"}    # ATH 19-01-2025 (Binance perp)
+    - {date: "2029-08-15", price: 570, label: "Q3 2029"}
 
 macro:
   enabled: true                 # geen nieuwe trades rond FOMC/CPI/banencijfers
