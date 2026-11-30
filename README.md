@@ -219,7 +219,12 @@ instellingen verschillen.
 
 - **Kapitaal en risico:** standaard ook $2,000 en $50 risico per trade. Elke bot heeft zijn eigen saldo en eigen
   dag- en weeklimieten.
-- **Lange-termijnvisie:** staat uit, want jouw koersdoelen gelden voor BTC.
+- **Lange-termijnvisie** (in het achterhoofd van de Review Agent, zoals bij BTC):
+
+  | | 01-01-2028 | Halving 2028 (april) | Q3 2029 |
+  |---|---|---|---|
+  | ETH | $3,300 | ATH $4,958 | $7,300 |
+  | SOL | $170 | ATH $296 | $570 |
 - **Ronde getallen** schalen mee met de prijs: per $1,000 bij BTC, per $100 bij ETH, per $10 bij SOL.
 - **Nieuws:** koppen over Ethereum of Solana tellen voor die bot volledig mee.
 - **Dashboard:** met de knoppen **BTC | ETH | SOL** linksboven wissel je tussen de bots.
