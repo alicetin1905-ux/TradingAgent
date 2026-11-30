@@ -174,10 +174,10 @@ class LLMConfig:
 class StrategyConfig:
     """Welke strategie de Chart Agent volgt.
 
-    trend      : Donchian-55 (1H) + Supertrend/EMA 200 (4H), naast elkaar (standaard; zie README voor de backtest)
-    confluence : het oorspronkelijke systeem (8 timeframes, dagminimum) - verliesgevend in de 2-jaarstest
+    confluence : het oorspronkelijke systeem (8 timeframes, dagminimum) - standaard
+    trend      : Donchian-55 (1H) + Supertrend/EMA 200 (4H), naast elkaar (zie README voor de backtest)
     """
-    name: str = "trend"
+    name: str = "confluence"
     donchian: bool = True
     supertrend: bool = True
     risk_pct: float = 0.5              # risico per trade (% van equity); vervangt risk_per_trade_usd bij trend

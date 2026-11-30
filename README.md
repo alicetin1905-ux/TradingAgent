@@ -17,10 +17,11 @@ Drie samenwerkende agents die de BTC perpetual futures markt analyseren, traden 
                 └────────────────────────┘
 ```
 
-## Strategie: trend (standaard sinds december 2026)
+## Strategie: confluence (standaard) of trend
 
-De Chart Agent volgt standaard de **trendstrategie**: twee setups die naast elkaar lopen
-(`tradingagent/strategies/trend.py`, `strategy:` in de config).
+Standaard volgt de Chart Agent het oorspronkelijke **confluence**-systeem (zie hieronder). Daarnaast kun je de
+**trendstrategie** aanzetten met `strategy: name: trend` in `config.yaml`: twee setups die naast elkaar lopen
+(`tradingagent/strategies/trend.py`).
 
 | Setup | Timeframe | Instap | Uitstap |
 |---|---|---|---|
@@ -48,8 +49,8 @@ De Chart Agent volgt standaard de **trendstrategie**: twee setups die naast elka
 Met 0.5% risico per trade groeide $2,000 in die periode naar ~$6,900, met een grootste daling van ~20%.
 Een backtest is geen garantie voor de toekomst.
 
-Het oorspronkelijke **confluence**-systeem (8 timeframes, dagminimum) staat nog in de code:
-`strategy: name: confluence`. Over 2 jaar was het in elk kwartaal verliesgevend (−0.16R per trade).
+Ter vergelijking: het **confluence**-systeem (8 timeframes, dagminimum) was in de backtest over 2 jaar
+in elk kwartaal verliesgevend (−0.16R per trade).
 
 | Agent | Bestand | Taak |
 |---|---|---|
