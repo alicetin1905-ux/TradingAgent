@@ -257,7 +257,8 @@ body.focus #tvsec{display:none}
 .setup .nm{font-weight:700;letter-spacing:.06em}
 .setup .nm small{display:block;color:var(--muted);font-weight:500;font-size:9.5px;letter-spacing:.12em}
 .setup .st{font-size:10px;letter-spacing:.12em;text-transform:uppercase;padding:2px 7px;border-radius:5px;border:1px solid currentColor;white-space:nowrap}
-@media (min-width:1101px){ body.is-trend:not(.focus) .conf-only{display:none!important} }
+@media (min-width:1101px){ body.is-trend:not(.focus) .conf-only{display:none!important}
+  body:not(.focus) #e-pos.multi .pos .kv{display:none} body:not(.focus) #e-pos.multi .pos .lane{margin-bottom:14px} }
 @media (min-width:1101px){
   body:not(.focus) .xtra{display:none!important}
   body:not(.focus) .cmp{display:block}
@@ -725,6 +726,7 @@ function renderExec(e, s){
   $("e-quota-txt").textContent = q.quota_full ? "quotum vol" : q.cooldown ? "cooldown" : q.last_call ? "last call" : q.need_minimum ? "dagminimum actief" : `min ${sch.min} · max ${sch.max} · dag start 00:00`;
   const P = e.positions || (e.position ? [e.position] : []), box = $("e-pos");
   if (!P.length){ box.innerHTML = `<div class="empty">Geen open positie · wacht op een signaal van de Chart Agent</div>`; $("e-pos-age").textContent = ""; return; }
+  box.classList.toggle("multi", P.length > 1);
   box.innerHTML = P.map(p => posCard(p, e, s)).join('<div style="height:8px"></div>');
   $("e-pos-age").textContent = P.length > 1 ? `${P.length} posities` : (P[0].status === "pending" ? "geplaatst " : "geopend ") + ago(P[0].entry_time, s.server_time);
 }
