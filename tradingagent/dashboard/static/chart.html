@@ -174,7 +174,7 @@ const store = {get(k, d){ try { const v = localStorage.getItem("tv." + k); retur
 const PAGES = location.hostname.endsWith(".github.io") ? {
   owner: location.hostname.split(".")[0], repo: location.pathname.split("/").filter(Boolean)[0] || location.hostname,
   branch: null } : null;
-const ASSET_PORTS = {btc: "8050", eth: "8051"};
+const ASSET_PORTS = {btc: "8050", eth: "8051", sol: "8052"};
 const ASSET = ((new URLSearchParams(location.search).get("asset")) ||
   Object.keys(ASSET_PORTS).find(k => ASSET_PORTS[k] === location.port) || "btc").toLowerCase();
 const BASE = ASSET.toUpperCase();

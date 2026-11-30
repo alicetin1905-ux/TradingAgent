@@ -1034,7 +1034,10 @@ def test_multi_asset_helpers():
     assert base_asset("ETH/USDT:USDT") == "ETH" and base_asset("BTC/USDT:USDT") == "BTC"
     assert binance_symbol("ETH/USDT:USDT") == "ETHUSDT"
     rond = lambda px: [l["price"] for l in ChartAgent.key_levels({}, px) if l.get("kind") == "rond"]
-    assert rond(61_234) == [61_000, 62_000] and rond(1_657) == [1_600, 1_700]
+    assert rond(61_234) == [61_000, 62_000] and rond(1_657) == [1_600, 1_700] and rond(142.3) == [140, 150]
     assert relevance_words("ETH").search("Ethereum staking hits record") and not relevance_words("BTC").search("Ethereum staking")
     cfg = load_config("config-eth.example.yaml")
     assert cfg.exchange.symbol == "ETH/USDT:USDT" and not cfg.outlook.enabled and cfg.pages.branch == "dashboard-data-eth"
+    sol = load_config("config-sol.example.yaml")
+    assert sol.exchange.symbol == "SOL/USDT:USDT" and sol.data_dir == "data-sol" and sol.pages.branch == "dashboard-data-sol"
+    assert relevance_words("SOL").search("Solana ETF approved") and binance_symbol(sol.exchange.symbol) == "SOLUSDT"

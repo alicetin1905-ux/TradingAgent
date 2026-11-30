@@ -56,6 +56,7 @@ PHRASES = [
 BTC_WORDS = re.compile(r"\b(bitcoin|btc|crypto|etf|fed|fomc|sec|stablecoin|market|saylor|strategy|blackrock)\b", re.I)
 ASSET_WORDS = {
     "BTC": BTC_WORDS,
+    "SOL": re.compile(r"\b(solana|sol|jupiter|pump\.fun|memecoin|crypto|etf|fed|fomc|sec|stablecoin|market)\b", re.I),
     "ETH": re.compile(r"\b(ethereum|eth|ether|vitalik|staking|layer[- ]?2|l2|crypto|etf|fed|fomc|sec|stablecoin|market|blackrock)\b", re.I),
 }
 

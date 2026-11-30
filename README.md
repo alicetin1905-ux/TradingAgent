@@ -202,34 +202,36 @@ Eenmalig instellen:
 
 Op de iPhone open je de link in Safari en kies je Deel → **Zet op beginscherm**.
 
-### ETH-bot: dezelfde drie agents voor ETH futures
+### ETH- en SOL-bot: dezelfde drie agents voor ETH en SOL futures
 
-Naast de BTC-bot kan een tweede, volledig losstaande set agents draaien voor de **ETH perpetual**
-(`ETH/USDT:USDT`). De code is dezelfde; alleen de instellingen verschillen.
+Naast de BTC-bot kunnen twee volledig losstaande sets agents draaien: één voor de **ETH perpetual**
+(`ETH/USDT:USDT`) en één voor de **SOL perpetual** (`SOL/USDT:USDT`). De code is dezelfde; alleen de
+instellingen verschillen.
 
-| | BTC-bot | ETH-bot |
-|---|---|---|
-| Config | `config.yaml` | `config-eth.yaml` (voorbeeld: `config-eth.example.yaml`) |
-| Database, logboek, geleerde parameters | `data/` | `data-eth/` |
-| Dashboard | http://localhost:8050 | http://localhost:8051 |
-| Dienst (launchd) | `com.tradingagent.bot` | `com.tradingagent.eth` |
-| GitHub Pages | `…/TradingAgent/` | `…/TradingAgent/?asset=eth` (branch `dashboard-data-eth`) |
-| Back-up | iCloud Drive/TradingAgent-backup | iCloud Drive/TradingAgent-backup/ETH |
+| | BTC-bot | ETH-bot | SOL-bot |
+|---|---|---|---|
+| Config | `config.yaml` | `config-eth.yaml` | `config-sol.yaml` |
+| Database, logboek, geleerde parameters | `data/` | `data-eth/` | `data-sol/` |
+| Dashboard | localhost:8050 | localhost:8051 | localhost:8052 |
+| Dienst (launchd) | `com.tradingagent.bot` | `com.tradingagent.eth` | `com.tradingagent.sol` |
+| GitHub Pages | `…/TradingAgent/` | `…/?asset=eth` | `…/?asset=sol` |
+| Back-up (iCloud Drive) | TradingAgent-backup | TradingAgent-backup/ETH | TradingAgent-backup/SOL |
 
 - **Kapitaal en risico:** standaard ook $2,000 en $50 risico per trade. Elke bot heeft zijn eigen saldo en eigen
   dag- en weeklimieten.
 - **Lange-termijnvisie:** staat uit, want jouw koersdoelen gelden voor BTC.
-- **Ronde getallen** schalen mee met de prijs: per $1,000 bij BTC, per $100 bij ETH.
-- **Nieuws:** koppen over Ethereum tellen voor de ETH-bot volledig mee.
-- **Dashboard:** met de knoppen **BTC | ETH** linksboven wissel je tussen de twee bots.
+- **Ronde getallen** schalen mee met de prijs: per $1,000 bij BTC, per $100 bij ETH, per $10 bij SOL.
+- **Nieuws:** koppen over Ethereum of Solana tellen voor die bot volledig mee.
+- **Dashboard:** met de knoppen **BTC | ETH | SOL** linksboven wissel je tussen de bots.
 
 Installeren of bijwerken op de Mac:
 ```bash
-cd ~/TradingAgent && git pull && ./scripts/install_macos.sh --eth
+cd ~/TradingAgent && git pull && ./scripts/install_macos.sh --eth && ./scripts/install_macos.sh --sol
 ```
-Stoppen: `./scripts/install_macos.sh --eth --stop`. De BTC-bot blijft gewoon doordraaien.
+Stoppen: `./scripts/install_macos.sh --eth --stop` of `--sol --stop`. De andere bots blijven gewoon doordraaien.
 
-Ook het ETH-dashboard op GitHub Pages zetten? Zet in `config-eth.yaml` onder `pages:` de waarde `enabled: true`.
+Ook het ETH- of SOL-dashboard op GitHub Pages zetten? Zet in `config-eth.yaml` of `config-sol.yaml` onder `pages:`
+de waarde `enabled: true`.
 
 ### 24/7 op een Mac (bijv. Mac mini)
 

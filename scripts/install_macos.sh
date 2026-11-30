@@ -11,19 +11,27 @@
 # Stoppen:      ./scripts/install_macos.sh --stop
 # Verwijderen:  ./scripts/install_macos.sh --uninstall
 #
-# ETH-bot (dezelfde drie agents voor ETH futures, eigen config/database/dashboard op poort 8051):
+# ETH- en SOL-bot (dezelfde drie agents, eigen config/database/dashboard op poort 8051 / 8052):
 #   ./scripts/install_macos.sh --eth            (en --eth --stop / --eth --uninstall)
+#   ./scripts/install_macos.sh --sol            (en --sol --stop / --sol --uninstall)
 set -euo pipefail
 
 INSTANCE="btc"
 ARGS=()
 for a in "$@"; do
-  if [[ "$a" == "--eth" ]]; then INSTANCE="eth"; else ARGS+=("$a"); fi
+  case "$a" in
+    --eth) INSTANCE="eth" ;;
+    --sol) INSTANCE="sol" ;;
+    *) ARGS+=("$a") ;;
+  esac
 done
 set -- "${ARGS[@]+"${ARGS[@]}"}"
 if [[ "$INSTANCE" == "eth" ]]; then
   LABEL="com.tradingagent.eth"; CONFIG="config-eth.yaml"; EXAMPLE="config-eth.example.yaml"
   DATA="data-eth"; PORT=8051; NAME="ETH-bot"
+elif [[ "$INSTANCE" == "sol" ]]; then
+  LABEL="com.tradingagent.sol"; CONFIG="config-sol.yaml"; EXAMPLE="config-sol.example.yaml"
+  DATA="data-sol"; PORT=8052; NAME="SOL-bot"
 else
   LABEL="com.tradingagent.bot"; CONFIG="config.yaml"; EXAMPLE="config.example.yaml"
   DATA="data"; PORT=8050; NAME="Bot"
@@ -122,7 +130,7 @@ if launchctl list | grep -q "$LABEL"; then
   echo "✅ $NAME draait als achtergronddienst (modus: zie $CONFIG)."
   echo "   Dashboard:  http://localhost:$PORT"
   echo "   Logboek:    tail -f $REPO/$DATA/bot.log"
-  echo "   Stoppen:    ./scripts/install_macos.sh $([[ $INSTANCE == eth ]] && echo '--eth ')--stop"
+  echo "   Stoppen:    ./scripts/install_macos.sh $([[ $INSTANCE != btc ]] && echo "--$INSTANCE ")--stop"
 else
   echo "⚠️  De dienst lijkt niet te draaien. Kijk in $DATA/launchd.err"
 fi
