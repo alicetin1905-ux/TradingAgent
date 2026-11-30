@@ -70,6 +70,9 @@ class Signal:
     regime: str | None = None      # trend / zijwaarts / chaos / neutraal
     entry_mode: str = "direct"     # direct / pullback / zijwaarts
     entry_timeout_min: int | None = None
+    setup: str | None = None       # trend-strategie: donchian / supertrend
+    max_hold_hours: float | None = None
+    force_market: bool = False     # market-order (uitbraak: niet wachten op een limit-fill)
     reasons: list[str] = field(default_factory=list)
     snapshot: dict = field(default_factory=dict)
 

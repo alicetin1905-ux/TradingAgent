@@ -8,9 +8,18 @@ exchange:
   use_futures_data: true   # funding rate, open interest en long/short-verhouding meewegen
   use_liquidity: true      # geschatte liquidatieclusters gebruiken voor entry, stop en doel
 
+strategy:                      # zie README: "Strategie: trend"
+  name: trend                  # trend (Donchian-55 1H + Supertrend 4H) of confluence (oud systeem)
+  donchian: true
+  supertrend: true
+  risk_pct: 0.5                # risico per trade in % van equity (trend vervangt risk_per_trade_usd)
+  max_drawdown_pct: 30         # kill switch voor de trendstrategie
+  max_sl_distance_pct: 15
+  max_positions: 2             # één per setup (op papier; live voorlopig 1)
+
 schedule:
   loop_seconds: 60
-  min_trades_per_day: 1
+  min_trades_per_day: 1        # alleen voor strategy: confluence (trend heeft geen dagminimum)
   max_trades_per_day: 5
   cooldown_minutes: 60
   timezone: Europe/Brussels    # handelsdag, week en dashboard in jouw tijd (of vast: "+01:00")

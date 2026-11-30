@@ -37,6 +37,7 @@ class Orchestrator:
         self.macro = None         # MacroCalendar (alleen live)
         self._last_sig = None
         self.annotator = Annotator(storage)
+        self.trend = None         # TrendStrategy (strategy: trend)
 
     def quota_state(self, now_ms: int) -> dict:
         s = self.cfg.schedule
@@ -96,10 +97,63 @@ class Orchestrator:
             "candles": candle_series(frames, price, now_ms),
             "notes": self.annotator.notes(),
             "blocked_segments": {k: v for k, v in (self.chart.params.blocked_segments or {}).items() if v > now_ms},
+            "strategy": self._trend_status(frames, price),
         })
         self.storage.set_kv("execution_state", self.execution.state(now_ms, price))
         self.storage.set_kv("quota_state", self.quota_state(now_ms))
         self.storage.set_kv("heartbeat", now_ms)
+
+    def _trend_status(self, frames: dict, price: float) -> dict:
+        if self.trend is None:
+            return {"name": "confluence"}
+        st = self.trend.status(frames, price)
+        st["name"] = "trend"
+        st["last"] = self.storage.get_kv("trend_last_signal")
+        return st
+
+    def _step_trend(self, now_ms: int, result: dict) -> dict:
+        """Trend-strategie: Supertrend-trades bijsturen en nieuwe signalen van beide setups uitvoeren."""
+        frames = self.market.frames(now_ms)
+        price = self.market.last_price(now_ms)
+        for t in self.storage.open_trades():
+            act = self.trend.manage(t, frames)
+            if not act:
+                continue
+            if act[0] == "close":
+                done = self.execution.close_trade(t, now_ms, act[1])
+                if done:
+                    result["closed"] = done["id"]
+            elif act[0] == "stop":
+                self.execution.move_stop(t, act[1])
+        q = self.quota_state(now_ms)
+        result["quota"] = q
+        open_ts = self.storage.open_trades()
+        for sig in self.trend.entries(frames, now_ms, price, open_ts):
+            self._last_sig = sig
+            result.setdefault("signals", []).append({"setup": sig.setup, "direction": sig.direction, "reasons": sig.reasons})
+            log.info("Chart Agent (%s): %s | %s", sig.setup, sig.direction, "; ".join(sig.reasons))
+            if not sig.actionable:
+                self.storage.add_signal(sig.to_dict(), "rejected", "; ".join(sig.reasons))
+                continue
+            if q["quota_full"]:
+                self.storage.add_signal(sig.to_dict(), "rejected", "dagquotum vol")
+                continue
+            ok, reason, _ = self.execution.evaluate(sig, now_ms)
+            sig_id = self.storage.add_signal(sig.to_dict(), "executed" if ok else "rejected", reason)
+            self.storage.set_kv("trend_last_signal", {"ts": now_ms, "setup": sig.setup, "direction": sig.direction,
+                                                      "action": "executed" if ok else "rejected", "reason": reason,
+                                                      "why": sig.reasons[0] if sig.reasons else ""})
+            try:
+                self.annotator.signal(now_ms, sig, ok, reason)
+            except Exception:
+                log.exception("aantekening signaal mislukt")
+            if ok:
+                trade = self.execution.execute(sig, sig_id, now_ms)
+                if trade:
+                    result.setdefault("opened", []).append(trade["id"])
+            else:
+                log.info("Signaal geweigerd door Execution Agent: %s", reason)
+        return result
 
     def _liquidity(self, now_ms: int, frames: dict, price: float) -> dict | None:
         if not self.cfg.exchange.use_liquidity:
@@ -142,6 +196,8 @@ class Orchestrator:
             result["closed"] = closed["id"]
         for t in self.storage.due_reviews(now_ms):
             result.setdefault("reviews", []).append(self.review.review(t, now_ms))
+        if self.trend is not None:
+            return self._step_trend(now_ms, result)
 
         if self.storage.open_trade():
             return result

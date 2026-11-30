@@ -54,6 +54,8 @@ def _scalar(conn: sqlite3.Connection, sql: str):
 
 
 def build_state(cfg: Config, db_path: Path) -> dict:
+    from ..config import apply_strategy
+    cfg = apply_strategy(cfg)          # toon de regels die de bot echt gebruikt (bv. geen dagminimum bij trend)
     if not db_path.exists():
         return {"error": f"database {db_path} bestaat nog niet - start eerst de bot"}
     conn = _connect(db_path)

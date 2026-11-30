@@ -251,6 +251,14 @@ body.focus #tvsec{display:none}
 .tfmini .c .n{font-size:9.5px;color:var(--muted)}
 .tfmini .c .s{font-size:10.5px;font-weight:700;margin-top:2px}
 .minis.three{grid-template-columns:repeat(3,minmax(0,1fr));margin-top:0}
+.setups{display:grid;gap:6px}
+.setup{display:grid;grid-template-columns:118px minmax(0,1fr) auto;gap:10px;align-items:center;padding:7px 10px;border-radius:9px;
+  background:rgba(255,255,255,.03);border:1px solid rgba(255,255,255,.06);font-family:var(--mono);font-size:11px}
+.setup .nm{font-weight:700;letter-spacing:.06em}
+.setup .nm small{display:block;color:var(--muted);font-weight:500;font-size:9.5px;letter-spacing:.12em}
+.setup .st{font-size:10px;letter-spacing:.12em;text-transform:uppercase;padding:2px 7px;border-radius:5px;border:1px solid currentColor;white-space:nowrap}
+@media (min-width:1101px){ body.is-trend:not(.focus) .conf-only{display:none!important}
+  body:not(.focus) #e-pos.multi .pos .kv{display:none} body:not(.focus) #e-pos.multi .pos .lane{margin-bottom:14px} }
 @media (min-width:1101px){
   body:not(.focus) .xtra{display:none!important}
   body:not(.focus) .cmp{display:block}
@@ -324,7 +332,7 @@ body.focus .list{max-height:none!important}
   <section class="tile" id="t-chart">
     <div class="th">
       <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 5-6"/></svg></div>
-      <div class="tt"><h2>Chart Agent</h2><p>Analyseert 8 timeframes · beslist over entries</p></div>
+      <div class="tt"><h2>Chart Agent</h2><p id="c-sub">Analyseert 8 timeframes · beslist over entries</p></div>
       <span class="open-hint">details ↗</span>
       <button class="back" type="button" data-back>← Overzicht</button>
       <span class="pill" id="c-pill" style="color:var(--muted)">—</span>
@@ -352,8 +360,10 @@ body.focus .list{max-height:none!important}
         <span class="k">Stop / Target</span><span class="v" id="c-sltp">—</span>
       </div>
     </div>
-    <div class="sec cmp"><span>Timeframes</span><b>score</b></div>
-    <div class="tfmini cmp" id="c-tfmini"></div>
+    <div class="sec trend-only" style="display:none"><span>Trend-setups</span><b id="c-trend-n"></b></div>
+    <div class="setups trend-only" id="c-trend" style="display:none"></div>
+    <div class="sec cmp conf-only"><span>Timeframes</span><b>score</b></div>
+    <div class="tfmini cmp conf-only" id="c-tfmini"></div>
     <div class="sec xtra"><span>Aantekeningen op de chart</span><b>laatste 5 · 1 = nieuwste</b></div>
     <div class="notes xtra" id="c-notes" style="margin-top:0"></div>
     <div class="sec xtra"><span>Timeframes</span><b>score · gewicht · RSI</b></div>
@@ -542,6 +552,36 @@ function arcPath(a0, a1, r=100, cx=120, cy=125){ const p = a => [cx + r*Math.cos
   const [x0,y0] = p(a0), [x1,y1] = p(a1); const large = Math.abs(a1-a0) > Math.PI ? 1 : 0, sweep = a1 < a0 ? 1 : 0;
   return `M${x0} ${y0} A${r} ${r} 0 ${large} ${sweep} ${x1} ${y1}`; }
 const ang = v => Math.PI/2 - Math.max(-1, Math.min(1, v)) * Math.PI/2;   // -1 -> pi, +1 -> 0
+function renderTrend(c){
+  const t = c.strategy || {}, on = t.name === "trend";
+  document.body.classList.toggle("is-trend", on);
+  document.querySelectorAll(".trend-only").forEach(el => el.style.display = on ? "" : "none");
+  $("c-sub").textContent = on ? "Trend: Donchian-55 (1H) + Supertrend (4H) · meter = marktbeeld" : "Analyseert 8 timeframes · beslist over entries";
+  if (!on) return;
+  const S = t.setups || {}, rows = [], open = (lastState?.execution?.positions || []);
+  const busy = k => open.find(p => p.setup === k);
+  const d = S.donchian;
+  if (d){ const b = busy("donchian"), col = b ? (b.side === "long" ? "var(--long)" : "var(--short)") : "var(--muted)";
+    rows.push(`<div class="setup"><span class="nm">Donchian-55<small>1H · uitbraak</small></span>
+      <span>kanaal ${usd(d.kanaal_laag, 0)} – ${usd(d.kanaal_hoog, 0)} <span class="muted">(${signed(d.afstand_laag_pct, 1)}% / ${signed(d.afstand_hoog_pct, 1)}%)</span>
+      · EMA200 dag <span class="${d.boven_ema ? "up" : "down"}">${d.boven_ema ? "boven" : "onder"}</span>${d.boven_ema ? ` · long-filters ${d.long_filters_ok ? "✓" : "✗"}` : ""}</span>
+      <span class="st" style="color:${col}">${b ? (b.side === "long" ? "▲ long" : "▼ short") : "wacht"}</span></div>`); }
+  const st = S.supertrend;
+  if (st){ const b = busy("supertrend"), col = b ? (b.side === "long" ? "var(--long)" : "var(--short)") : st.staat === "long" ? "var(--long)" : st.staat === "short" ? "var(--short)" : "var(--muted)";
+    rows.push(`<div class="setup"><span class="nm">Supertrend<small>4H · + EMA 200</small></span>
+      <span><span class="${st.richting === "groen" ? "up" : "down"}">${st.richting}</span> · lijn ${usd(st.lijn, 0)} · EMA200 ${usd(st.ema200_4h, 0)} · staat ${st.staat}</span>
+      <span class="st" style="color:${col}">${b ? (b.side === "long" ? "▲ long" : "▼ short") : st.staat}</span></div>`); }
+  $("c-trend").innerHTML = rows.join("") || `<div class="empty">nog onvoldoende candles</div>`;
+  $("c-trend-n").textContent = `${open.length} open · max ${lastState?.execution?.max_positions ?? 2}`;
+  const pill = $("c-pill");
+  if (open.length){ const p = open[open.length - 1]; pill.textContent = `${p.side === "long" ? "▲ LONG" : "▼ SHORT"} · ${(p.setup || "").toUpperCase()}`;
+    pill.style.color = p.side === "long" ? "var(--long)" : "var(--short)"; }
+  else { pill.textContent = "◌ WACHT OP TREND"; pill.style.color = "var(--muted)"; }
+  const L = t.last;
+  $("c-reasons").innerHTML = L ? `<li class="${L.action === "executed" ? "ok" : ""}">${esc(dt(L.ts))} · ${esc(L.setup)} ${esc(L.direction)}: ${esc(L.why)}</li>
+    <li>${L.action === "executed" ? "uitgevoerd" : "geweigerd: " + esc(L.reason)}</li>` : "<li>nog geen trend-signaal sinds de start</li>";
+}
+
 function renderChart(c){
   const pill = $("c-pill");
   if (!c){ pill.textContent = "GEEN DATA"; return; }
@@ -684,35 +724,43 @@ function renderExec(e, s){
   $("e-slots").innerHTML = Array.from({length: sch.max}, (_, i) => `<span class="slot ${i < n ? "on" : ""} ${i < sch.min ? "min" : ""}"></span>`).join("")
     + `<span class="mono muted" style="font-size:11px;margin-left:6px">${n}/${sch.max}</span>`;
   $("e-quota-txt").textContent = q.quota_full ? "quotum vol" : q.cooldown ? "cooldown" : q.last_call ? "last call" : q.need_minimum ? "dagminimum actief" : `min ${sch.min} · max ${sch.max} · dag start 00:00`;
-  const p = e.position, box = $("e-pos");
-  if (!p){ box.innerHTML = `<div class="empty">Geen open positie · wacht op een signaal van de Chart Agent</div>`; $("e-pos-age").textContent = ""; return; }
-  const long = p.side === "long", price = e.price ?? p.entry_price;
+  const P = e.positions || (e.position ? [e.position] : []), box = $("e-pos");
+  if (!P.length){ box.innerHTML = `<div class="empty">Geen open positie · wacht op een signaal van de Chart Agent</div>`; $("e-pos-age").textContent = ""; return; }
+  box.classList.toggle("multi", P.length > 1);
+  box.innerHTML = P.map(p => posCard(p, e, s)).join('<div style="height:8px"></div>');
+  $("e-pos-age").textContent = P.length > 1 ? `${P.length} posities` : (P[0].status === "pending" ? "geplaatst " : "geopend ") + ago(P[0].entry_time, s.server_time);
+}
+const SETUP_LBL = {donchian: "Donchian-55 · 1H", supertrend: "Supertrend · 4H"};
+function posCard(p, e, s){
+  const long = p.side === "long", price = e.price ?? p.entry_price, tag = p.setup ? ` · ${SETUP_LBL[p.setup] || p.setup}` : "";
   if (p.status === "pending"){
     const left = Math.max(0, Math.round((p.entry_deadline - s.server_time) / 1000));
-    box.innerHTML = `<div class="pos"><div class="top"><span class="pill" style="color:var(--warn)">◌ ${long ? "BUY" : "SELL"} LIMIT ${num(p.amount, 4)} BTC</span>
+    return `<div class="pos"><div class="top"><span class="pill" style="color:var(--warn)">◌ ${long ? "BUY" : "SELL"} LIMIT ${num(p.amount, 4)} BTC${tag}</span>
       <span class="mono muted">nog ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")} geldig</span></div>
       <div class="kv"><span class="k">Limit-prijs</span><span class="v">${usd(p.entry_price, 1)}</span>
       <span class="k">Huidige prijs</span><span class="v">${usd(price, 1)}</span>
       <span class="k">Stop / Target</span><span class="v">${usd(p.stop_loss, 0)} / ${usd(p.take_profit, 0)}</span></div>
-      <div class="muted mono" style="font-size:10px;margin-top:8px">Post-only (maker, 0,02% fee). Niet gevuld = geannuleerd.</div></div>`;
-    $("e-pos-age").textContent = "geplaatst " + ago(p.entry_time, s.server_time); return; }
-  const lo = Math.min(p.stop_loss, p.initial_stop_loss, p.take_profit, price), hi = Math.max(p.stop_loss, p.initial_stop_loss, p.take_profit, price), span = hi - lo || 1;
+      <div class="muted mono" style="font-size:10px;margin-top:8px">Post-only (maker, 0,02% fee). Niet gevuld = geannuleerd.</div></div>`; }
+  const noTp = p.setup === "supertrend";      // Supertrend: geen vast doel, uit op omslag
+  const pts = [p.stop_loss, p.initial_stop_loss, price, p.entry_price].concat(noTp ? [] : [p.take_profit]);
+  const lo = Math.min(...pts), hi = Math.max(...pts) * (noTp ? 1.002 : 1), span = hi - lo || 1;
   const at = v => long ? (v - lo)/span*100 : (hi - v)/span*100;   // links = verlies, rechts = winst
   const upnlCls = p.unrealized_pnl >= 0 ? "up" : "down";
-  box.innerHTML = `<div class="pos">
-    <div class="top"><span class="pill" style="color:${long ? "var(--long)" : "var(--short)"}">${long ? "▲ LONG" : "▼ SHORT"} ${num(p.amount, 4)} BTC</span>
+  const hold = p.max_hold_hours ? `max ${Math.round(p.max_hold_hours)} u · nog ${Math.max(0, Math.round(p.max_hold_hours - (s.server_time - p.entry_time) / 3.6e6))} u` : (noTp ? "tot de trend omslaat" : "");
+  return `<div class="pos">
+    <div class="top"><span class="pill" style="color:${long ? "var(--long)" : "var(--short)"}">${long ? "▲ LONG" : "▼ SHORT"} ${num(p.amount, 4)} BTC${tag}</span>
       <span class="mono ${upnlCls}" style="font-size:16px;font-weight:700">${sgnUsd(p.unrealized_pnl)} <span style="font-size:11px">(${signed(p.unrealized_r,2)}R)</span></span></div>
     <div class="lane"><div class="ln"></div>
       <div class="mk" style="left:${at(p.entry_price)}%;background:#a78bfa;box-shadow:0 0 8px #a78bfa;opacity:.8"></div>
       <div class="mk" style="left:calc(${at(price)}% - 1px)"></div>
       ${p.partial_level ? `<div class="mk" style="left:${at(p.partial_level)}%;background:#fbbf24;box-shadow:0 0 8px #fbbf24;height:12px;top:9px;opacity:${p.partial_done ? .4 : 1}"></div>` : ""}
-      <span class="tick" style="left:${Math.max(6, at(p.stop_loss))}%">${p.partial_done ? "TRAIL" : "SL"} ${usd(p.stop_loss,0)}${p.breakeven_done && !p.partial_done ? " (BE)" : ""}</span>
-      <span class="tick" style="left:${Math.min(94, at(p.take_profit))}%">TP ${usd(p.take_profit,0)}</span></div>
-    <div class="kv" style="margin-top:22px"><span class="k">Entry</span><span class="v">${usd(p.entry_price,1)}</span>
+      <span class="tick" style="left:${Math.max(6, at(p.stop_loss))}%">${p.partial_done || (noTp && p.stop_loss !== p.initial_stop_loss) ? "TRAIL" : "SL"} ${usd(p.stop_loss,0)}${p.breakeven_done && !p.partial_done ? " (BE)" : ""}</span>
+      ${noTp ? "" : `<span class="tick" style="left:${Math.min(94, at(p.take_profit))}%">TP ${usd(p.take_profit,0)}</span>`}</div>
+    <div class="kv" style="margin-top:22px"><span class="k">Entry</span><span class="v">${usd(p.entry_price,1)} · ${esc(ago(p.entry_time, s.server_time))}</span>
       <span class="k">Risico</span><span class="v">${usd(p.risk_amount)}</span>
       <span class="k">Funding</span><span class="v">${p.funding ? sgnUsd(-p.funding) : "$0.00"}</span>
-      <span class="k">1e winstname</span><span class="v">${p.partial_done ? `✓ ${usd(p.partial_price,0)} (+${usd(p.partial_pnl)}) · rest ${num(p.remaining_amount,4)} BTC` : p.partial_level ? `bij ${usd(p.partial_level,0)}` : "uit"}</span></div></div>`;
-  $("e-pos-age").textContent = "geopend " + ago(p.entry_time, s.server_time);
+      ${p.setup ? `<span class="k">Uitstap</span><span class="v">${noTp ? "stop volgt de Supertrend-lijn · " : `doel ${usd(p.take_profit, 0)} · `}${hold}</span>`
+        : `<span class="k">1e winstname</span><span class="v">${p.partial_done ? `✓ ${usd(p.partial_price,0)} (+${usd(p.partial_pnl)}) · rest ${num(p.remaining_amount,4)} BTC` : p.partial_level ? `bij ${usd(p.partial_level,0)}` : "uit"}</span>`}</div></div>`;
 }
 
 /* ---------- review agent ---------- */
@@ -923,6 +971,7 @@ async function tick(){
     if (s.error){ banner.style.display = "block"; banner.textContent = "⚠ " + s.error; return; }
     banner.style.display = "none";
     lastState = s; renderHeader(s); renderChart(s.chart); renderExec(s.execution, s); renderReview(s);
+    if (s.chart) renderTrend(s.chart);
     if (s.chart) renderPriceCharts(s.chart);
     renderWeekly(s.review || {});
     window.__dashState = s;   // de ingebedde chart leest de botstatus hier (geen extra GitHub-verzoeken)
