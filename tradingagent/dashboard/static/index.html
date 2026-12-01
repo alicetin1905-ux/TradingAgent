@@ -983,7 +983,9 @@ async function loadState(){
                         {cache:"no-store", headers:{Accept:"application/vnd.github.raw+json"}}).catch(() => null);
   if (!res || (!res.ok && res.status !== 404))   // limiet van de API bereikt: via raw
     res = await fetch(`https://raw.githubusercontent.com/${owner}/${repo}/${branch}/state.json?t=${Date.now()}`, {cache:"no-store"});
-  if (res.status === 404) return {error: "Nog geen data op GitHub. Zet op de Mac in config.yaml 'pages: enabled: true' en draai 'python -m tradingagent pages-publish'."};
+  if (res.status === 404){
+    const cfgf = ASSET === "btc" ? "config.yaml" : `config-${ASSET}.yaml`, flag = ASSET === "btc" ? "" : ` --${ASSET}`;
+    return {error: `Nog geen ${BASE}-data op GitHub. Zet op de Mac in ${cfgf} onder 'pages:' de waarde 'enabled: true' en herstart met './scripts/install_macos.sh${flag}'.`}; }
   if (!res.ok) throw new Error("GitHub HTTP " + res.status);
   const s = await res.json();
   s.server_time = Date.now();   // leeftijd van de data meten tegen nu, niet tegen het publicatiemoment
