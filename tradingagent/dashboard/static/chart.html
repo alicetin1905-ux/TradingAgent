@@ -366,16 +366,34 @@ function status(txt, kind){ $("status").textContent = txt; $("dot").className = 
 
 /* ---------- gegevens van de bot: aantekeningen, niveaus, signaal ---------- */
 let botState = null;
+// GitHub-API met ETag: een ongewijzigde status (304) telt niet mee voor de limiet van 60 verzoeken/uur.
+// Lukt de API niet (limiet, 404 door caching van een nieuwe branch), dan via raw.githubusercontent.com.
+const _gh = {etag: null, last: null};
+async function ghState(){
+  const {owner, repo, branch} = PAGES, h = {Accept: "application/vnd.github.raw+json"};
+  const url = `https://api.github.com/repos/${owner}/${repo}/contents/state.json?ref=${branch}`;
+  const cond = !!(_gh.etag && _gh.last && !_gh.noEtag);
+  if (cond) h["If-None-Match"] = _gh.etag;
+  let res = await fetch(url, {cache: "no-store", headers: h}).catch(() => null);
+  if (!res && cond){                                   // browser/CORS staat de ETag-kop niet toe: zonder verder
+    _gh.noEtag = true; delete h["If-None-Match"];
+    res = await fetch(url, {cache: "no-store", headers: h}).catch(() => null);
+  }
+  if (res && res.status === 304 && _gh.last) return {...JSON.parse(_gh.last)};
+  if (res && res.ok){
+    const txt = await res.text(); _gh.etag = res.headers.get("ETag"); _gh.last = txt; return JSON.parse(txt);
+  }
+  res = await fetch(`https://raw.githubusercontent.com/${owner}/${repo}/${branch}/state.json?t=${Date.now()}`, {cache: "no-store"}).catch(() => null);
+  if (res && res.ok) return res.json();
+  if (_gh.last) return {...JSON.parse(_gh.last)};          // tijdelijk probleem: laatst bekende stand tonen
+  return {__status: res ? res.status : 0};
+}
 async function loadState(){
   if (EMBED){ try { if (window.parent.__dashState) return window.parent.__dashState; } catch {} }
   if (!PAGES) return (await fetch("api/state", {cache: "no-store"})).json();
-  const {owner, repo, branch} = PAGES;
-  let res = await fetch(`https://api.github.com/repos/${owner}/${repo}/contents/state.json?ref=${branch}`,
-                        {cache: "no-store", headers: {Accept: "application/vnd.github.raw+json"}}).catch(() => null);
-  if (!res || (!res.ok && res.status !== 404))
-    res = await fetch(`https://raw.githubusercontent.com/${owner}/${repo}/${branch}/state.json?t=${Date.now()}`, {cache: "no-store"});
-  if (!res.ok) throw new Error("HTTP " + res.status);
-  return res.json();
+  const s = await ghState();
+  if (s.__status !== undefined) throw new Error("HTTP " + s.__status);
+  return s;
 }
 async function loadBot(){
   try {
