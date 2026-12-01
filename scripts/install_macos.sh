@@ -68,6 +68,16 @@ echo "Pakketten geïnstalleerd."
 
 # 3. Config en data
 [[ -f "$CONFIG" ]] || cp "$EXAMPLE" "$CONFIG"
+# ETH/SOL: klopt de munt in de config? (bv. een config-eth.yaml die per ongeluk alleen een stukje bevat)
+if [[ "$INSTANCE" != "btc" ]]; then
+  WANT="$(echo "$INSTANCE" | tr '[:lower:]' '[:upper:]')/USDT"
+  if ! grep -Eq "^[[:space:]]*symbol:[[:space:]]*$WANT" "$CONFIG"; then
+    BAK="$CONFIG.bak.$(date +%s)"
+    mv "$CONFIG" "$BAK"
+    cp "$EXAMPLE" "$CONFIG"
+    echo "⚠️  $CONFIG had geen $WANT-symbool: opnieuw aangemaakt uit $EXAMPLE (oude versie: $BAK)"
+  fi
+fi
 mkdir -p "$DATA"
 if [[ -n "${1:-}" ]]; then
   SRC="${1/#\~/$HOME}"
@@ -132,5 +142,8 @@ if launchctl list | grep -q "$LABEL"; then
   echo "   Logboek:    tail -f $REPO/$DATA/bot.log"
   echo "   Stoppen:    ./scripts/install_macos.sh $([[ $INSTANCE != btc ]] && echo "--$INSTANCE ")--stop"
 else
-  echo "⚠️  De dienst lijkt niet te draaien. Kijk in $DATA/launchd.err"
+  echo "⚠️  De dienst lijkt niet te draaien. Laatste regels van $DATA/launchd.err en het logboek:"
+  tail -n 15 "$DATA/launchd.err" 2>/dev/null || echo "   (geen $DATA/launchd.err)"
+  tail -n 5 "$DATA/bot.log" 2>/dev/null || true
+  launchctl print "$DOMAIN/$LABEL" 2>&1 | grep -E "state|last exit|runs" | head -5 || true
 fi
