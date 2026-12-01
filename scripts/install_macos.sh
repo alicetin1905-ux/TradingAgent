@@ -135,7 +135,9 @@ for attempt in 1 2 3 4 5; do
 done
 [ "$STARTED" = 1 ] || launchctl load "$PLIST" 2>/dev/null || true
 sleep 5
-if launchctl list | grep -q "$LABEL"; then
+# niet via 'launchctl list | grep -q': grep stopt bij de eerste treffer, launchctl krijgt dan SIGPIPE en met
+# pipefail telt dat als mislukt -> valse waarschuwing terwijl de dienst gewoon draait
+if launchctl print "$DOMAIN/$LABEL" 2>/dev/null | grep -Eq "state = (running|active)"; then
   echo ""
   echo "✅ $NAME draait als achtergronddienst (modus: zie $CONFIG)."
   echo "   Dashboard:  http://localhost:$PORT"
